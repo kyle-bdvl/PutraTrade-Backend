@@ -1,15 +1,66 @@
+# PutraTrade local development stack.
+#
+# The Python ML server is NOT in this repo and is not built here (see the
+# commented `ml` placeholder below). The API expects an external gRPC ML
+# server at APP_ML_ADDR (default ml-server:50051; use host.docker.internal:50051
+# when it runs on the host).
+#
+# Migrations are NOT auto-applied by the app (SKILL 10). Run them yourself:
+#   goose -dir db/migrations postgres "postgres://postgres:<password>@localhost:5433/putratrade?sslmode=disable" up
+# (compose maps Postgres to host port 5433 by default; see POSTGRES_PORT.)
+
 services:
   postgres:
-    image: postgres:17
-    container_name: postgres
+    image: postgres:16-alpine
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: putratrade
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      # Placeholder secret: set POSTGRES_PASSWORD in your shell or .env (never commit a real one).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme-dev-only}
+      POSTGRES_DB: ${POSTGRES_DB:-putratrade}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5433:5432"
+      - "${POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-putratrade}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      APP_SERVER_ADDRESS: ":8080"
+      # Container-internal DSN: service name `postgres`, container port 5432.
+      APP_DATABASE_DSN: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-changeme-dev-only}@postgres:5432/${POSTGRES_DB:-putratrade}?sslmode=disable
+      # Placeholder secret: set a real value outside version control.
+      APP_AUTH_JWT_SECRET: ${APP_AUTH_JWT_SECRET:-dev-only-change-me}
+      APP_ML_ADDR: ${APP_ML_ADDR:-ml-server:50051}
+      APP_NEWS_PROVIDER: ${APP_NEWS_PROVIDER:-noop}
+      # Optional LLM (defaults: gemini, no key => agent calls return 503):
+      # APP_LLM_PROVIDER: ${APP_LLM_PROVIDER:-gemini}
+      # APP_LLM_API_KEY: ${APP_LLM_API_KEY:-}
+      APP_RATE_LIMIT_PREDICTION_PER_MIN: ${APP_RATE_LIMIT_PREDICTION_PER_MIN:-10}
+      APP_RATE_LIMIT_PREDICTION_BURST: ${APP_RATE_LIMIT_PREDICTION_BURST:-5}
+      APP_RATE_LIMIT_AGENT_PER_MIN: ${APP_RATE_LIMIT_AGENT_PER_MIN:-30}
+      APP_RATE_LIMIT_AGENT_BURST: ${APP_RATE_LIMIT_AGENT_BURST:-10}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+
+  # ml: (PLANNED placeholder — intentionally commented out)
+  # The Python ML gRPC server (proto/shipment.proto, port 50051) lives in a
+  # separate repo/image that is not available here. To run it under compose,
+  # build/publish that image and uncomment a service like:
+  #   ml:
+  #     image: <your-ml-server-image>
+  #     ports:
+  #       - "50051:50051"
+  # Until then, point APP_ML_ADDR at an external server
+  # (e.g. host.docker.internal:50051 for a host-run ML server).
 
 volumes:
   postgres_data:

@@ -22,7 +22,7 @@ INSERT INTO ml_models (
     @training_info,
     @evaluation_info,
     @feature_schema_hash,
-    @status
+    'staging'
 )
 ON CONFLICT (name, version) DO UPDATE SET
     instrument_id = EXCLUDED.instrument_id,
@@ -49,6 +49,7 @@ ORDER BY name, version;
 SELECT * FROM ml_models
 WHERE instrument_id = @instrument_id
   AND status = 'active'
+  AND (sqlc.narg(horizon_days)::int IS NULL OR horizon_days = sqlc.narg(horizon_days)::int)
 ORDER BY registered_at DESC
 LIMIT 1;
 

@@ -63,7 +63,7 @@ func (q *Queries) GetInstrumentByTicker(ctx context.Context, ticker string) (Ins
 
 const listInstruments = `-- name: ListInstruments :many
 SELECT id, ticker, name, kind, sector, exchange, profile, description, is_active, created_at, updated_at FROM instruments
-WHERE (kind = $1 OR kind = '') AND is_active = $2
+WHERE ($1::text = '' OR kind = $1::text) AND is_active = $2
 ORDER BY ticker
 `
 

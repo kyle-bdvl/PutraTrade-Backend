@@ -8,6 +8,7 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -77,4 +78,96 @@ func (q *Queries) CreateActionLog(ctx context.Context, arg CreateActionLogParams
 		&i.OutputSnapshot,
 	)
 	return i, err
+}
+
+const getActionLog = `-- name: GetActionLog :one
+SELECT id, correlation_id, occurred_at, actor_type, actor_id, event_type, entity_type, entity_id, summary, input_snapshot, output_snapshot FROM action_logs
+WHERE id = $1
+LIMIT 1
+`
+
+func (q *Queries) GetActionLog(ctx context.Context, id uuid.UUID) (ActionLog, error) {
+	row := q.db.QueryRow(ctx, getActionLog, id)
+	var i ActionLog
+	err := row.Scan(
+		&i.ID,
+		&i.CorrelationID,
+		&i.OccurredAt,
+		&i.ActorType,
+		&i.ActorID,
+		&i.EventType,
+		&i.EntityType,
+		&i.EntityID,
+		&i.Summary,
+		&i.InputSnapshot,
+		&i.OutputSnapshot,
+	)
+	return i, err
+}
+
+const listActionLogs = `-- name: ListActionLogs :many
+SELECT id, correlation_id, occurred_at, actor_type, actor_id, event_type, entity_type, entity_id, summary, input_snapshot, output_snapshot FROM action_logs
+WHERE ($1::text = '' OR entity_type = $1::text)
+  AND ($2::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR entity_id = $2::uuid)
+  AND ($3::text = '' OR event_type = $3::text)
+  AND ($4::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR occurred_at >= $4::timestamptz)
+  AND ($5::timestamptz = '0001-01-01 00:00:00+00'::timestamptz OR occurred_at <= $5::timestamptz)
+  AND (
+      $6::timestamptz = '0001-01-01 00:00:00+00'::timestamptz
+      OR (occurred_at, id) < ($6::timestamptz, $7::uuid)
+  )
+ORDER BY occurred_at DESC, id DESC
+LIMIT $8
+`
+
+type ListActionLogsParams struct {
+	EntityType string    `json:"entity_type"`
+	EntityID   uuid.UUID `json:"entity_id"`
+	EventType  string    `json:"event_type"`
+	FromAt     time.Time `json:"from_at"`
+	ToAt       time.Time `json:"to_at"`
+	CursorAt   time.Time `json:"cursor_at"`
+	CursorID   uuid.UUID `json:"cursor_id"`
+	RowLimit   int32     `json:"row_limit"`
+}
+
+func (q *Queries) ListActionLogs(ctx context.Context, arg ListActionLogsParams) ([]ActionLog, error) {
+	rows, err := q.db.Query(ctx, listActionLogs,
+		arg.EntityType,
+		arg.EntityID,
+		arg.EventType,
+		arg.FromAt,
+		arg.ToAt,
+		arg.CursorAt,
+		arg.CursorID,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ActionLog{}
+	for rows.Next() {
+		var i ActionLog
+		if err := rows.Scan(
+			&i.ID,
+			&i.CorrelationID,
+			&i.OccurredAt,
+			&i.ActorType,
+			&i.ActorID,
+			&i.EventType,
+			&i.EntityType,
+			&i.EntityID,
+			&i.Summary,
+			&i.InputSnapshot,
+			&i.OutputSnapshot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

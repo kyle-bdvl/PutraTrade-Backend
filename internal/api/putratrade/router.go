@@ -24,6 +24,18 @@ type Deps struct {
 	Instruments instrumentManager
 	Glossary    glossaryManager
 	Models      modelManager
+	Predictions predictionManager
+	AuditLogs   auditLogManager
+	Decisions   decisionManager
+	News        newsManager
+	Agent       agentManager
+
+	// CreatePredictionRateLimit, when non-nil, wraps POST /predictions only
+	// (strict per-user limit, SKILL 8.2). AgentRateLimit, when non-nil,
+	// wraps all /agent/* routes. Both are applied inside the JWT auth group
+	// so the authenticated user is known to the limiter.
+	CreatePredictionRateLimit func(http.Handler) http.Handler
+	AgentRateLimit            func(http.Handler) http.Handler
 }
 
 // authManager is the unexported consumer-side interface for the auth manager.
@@ -82,6 +94,11 @@ func RegisterXRoutes(r chi.Router, deps Deps) {
 		r.Get("/instruments/{ticker}/model", modelHandler.ActiveForTicker)
 		r.Get("/models", modelHandler.List)
 		r.Get("/models/{id}", modelHandler.Get)
+		RegisterPredictionRoutes(r, deps.Predictions, deps.CreatePredictionRateLimit)
+		RegisterActionLogRoutes(r, deps.AuditLogs)
+		RegisterDecisionRoutes(r, deps.Decisions)
+		RegisterNewsRoutes(r, deps.News)
+		RegisterAgentRoutes(r, deps.Agent, deps.AgentRateLimit)
 		r.Get("/glossary", glossaryHandler.List)
 		r.Get("/glossary/{key}", glossaryHandler.GetTerm)
 	})

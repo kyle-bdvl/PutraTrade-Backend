@@ -1,0 +1,850 @@
+// Package agent owns chat sessions and one-shot explanations: it runs the
+// bounded LLM tool loop (SKILL 7.4) where the gateway is the only path to
+// PutraTrade data, persists every message, and stores explanations with
+// the exact evidence used.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"putra-trade/internal/agent/gateway"
+	"putra-trade/internal/decision"
+	"putra-trade/internal/errs"
+	"putra-trade/internal/llm"
+	"putra-trade/internal/news"
+	"putra-trade/internal/prediction"
+	"putra-trade/internal/store"
+)
+
+// tickerPattern matches tradable Bursa tickers, e.g. '1155.KL'.
+var tickerPattern = regexp.MustCompile(`^[0-9A-Z]{1,8}\.KL$`)
+
+const (
+	defaultMaxIterations       = 6
+	defaultMaxUserMessageChars = 2000
+	defaultHistoryLimit        = 20
+	defaultSessionListLimit    = 20
+	loopLimitFallbackText      = "I don't have a complete answer yet: I reached the maximum number of tool steps for this turn. Please try again, or ask a narrower question."
+)
+
+// agentStore is the consumer-side persistence interface, implemented by
+// *store.Store.
+type agentStore interface {
+	CreateChatSession(ctx context.Context, in store.CreateChatSessionInput) (store.ChatSession, error)
+	ChatSession(ctx context.Context, id uuid.UUID) (store.ChatSession, error)
+	ChatSessions(ctx context.Context, userID uuid.UUID, limit int32) ([]store.ChatSession, error)
+	DeleteChatSession(ctx context.Context, id uuid.UUID) error
+	CreateChatMessage(ctx context.Context, in store.CreateChatMessageInput) (store.ChatMessage, error)
+	ChatMessages(ctx context.Context, sessionID uuid.UUID) ([]store.ChatMessage, error)
+	NextMessageSeq(ctx context.Context, sessionID uuid.UUID) (int32, error)
+	CreateExplanation(ctx context.Context, in store.CreateExplanationInput) (store.Explanation, error)
+	Explanation(ctx context.Context, id uuid.UUID) (store.Explanation, error)
+}
+
+// llmClient is the provider-agnostic LLM interface (internal/llm).
+type llmClient interface {
+	Complete(ctx context.Context, req llm.Request) (llm.Response, error)
+}
+
+// toolGateway is the read-only tool gateway surface the loop uses.
+type toolGateway interface {
+	Specs() []gateway.Spec
+	Execute(ctx context.Context, call gateway.CallContext, name string, args json.RawMessage) (gateway.Result, error)
+}
+
+// auditWriter appends audit rows for events with no domain row.
+type auditWriter interface {
+	Write(ctx context.Context, in store.ActionLogInput) error
+}
+
+// predictionReader reads enriched predictions (manager Detail type).
+type predictionReader interface {
+	Prediction(ctx context.Context, id uuid.UUID) (prediction.Detail, error)
+}
+
+// decisionReader reads enriched decisions (manager Detail type).
+type decisionReader interface {
+	Decision(ctx context.Context, id uuid.UUID) (decision.Detail, error)
+	ForPrediction(ctx context.Context, predictionID uuid.UUID) (decision.Detail, error)
+}
+
+// newsSearcher searches news context (never ML evidence).
+type newsSearcher interface {
+	Search(ctx context.Context, in news.SearchInput) ([]store.NewsArticle, error)
+}
+
+// instrumentReader resolves tickers to instruments.
+type instrumentReader interface {
+	InstrumentByTicker(ctx context.Context, ticker string) (store.Instrument, error)
+}
+
+// Option configures a Manager.
+type Option func(*Manager)
+
+// WithMaxIterations sets the tool-loop bound. Non-positive values are ignored.
+func WithMaxIterations(n int) Option {
+	return func(m *Manager) {
+		if n > 0 {
+			m.maxIterations = n
+		}
+	}
+}
+
+// WithMaxUserMessageChars sets the user-message length bound (in runes).
+func WithMaxUserMessageChars(n int) Option {
+	return func(m *Manager) {
+		if n > 0 {
+			m.maxUserMessageChars = n
+		}
+	}
+}
+
+// WithHistoryLimit sets how many recent messages are sent to the LLM.
+func WithHistoryLimit(n int) Option {
+	return func(m *Manager) {
+		if n > 0 {
+			m.historyLimit = n
+		}
+	}
+}
+
+// Manager runs chat sessions and explanations.
+type Manager struct {
+	store               agentStore
+	llm                 llmClient
+	gateway             toolGateway
+	audit               auditWriter
+	predictions         predictionReader
+	decisions           decisionReader
+	news                newsSearcher
+	instruments         instrumentReader
+	maxIterations       int
+	maxUserMessageChars int
+	historyLimit        int
+}
+
+// New returns an agent manager. Collaborators may be nil where a flow does
+// not need them (e.g. gateway/audit in tests); nil prediction/decision
+// readers make Explain fail with an internal error.
+func New(s agentStore, llmClient llmClient, gw toolGateway, audit auditWriter, preds predictionReader, decs decisionReader, newsSrch newsSearcher, instr instrumentReader, opts ...Option) *Manager {
+	m := &Manager{
+		store:               s,
+		llm:                 llmClient,
+		gateway:             gw,
+		audit:               audit,
+		predictions:         preds,
+		decisions:           decs,
+		news:                newsSrch,
+		instruments:         instr,
+		maxIterations:       defaultMaxIterations,
+		maxUserMessageChars: defaultMaxUserMessageChars,
+		historyLimit:        defaultHistoryLimit,
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+var _ agentStore = (*store.Store)(nil)
+
+// --- Sessions ---
+
+// CreateSessionInput creates a session, optionally scoped to a ticker.
+type CreateSessionInput struct {
+	Title  string
+	Ticker *string
+}
+
+// CreateSession creates a chat session for the user. A non-empty ticker
+// must be a valid Bursa ticker and resolve to a stored instrument.
+func (m *Manager) CreateSession(ctx context.Context, userID uuid.UUID, in CreateSessionInput) (store.ChatSession, error) {
+	if userID == uuid.Nil {
+		return store.ChatSession{}, errs.Invalid("user_id must be a valid UUID")
+	}
+	title := strings.TrimSpace(in.Title)
+	if len([]rune(title)) > 200 {
+		return store.ChatSession{}, errs.Invalid("title must not exceed 200 characters")
+	}
+	var instrumentID *uuid.UUID
+	if in.Ticker != nil && strings.TrimSpace(*in.Ticker) != "" {
+		ticker := strings.ToUpper(strings.TrimSpace(*in.Ticker))
+		if !tickerPattern.MatchString(ticker) {
+			return store.ChatSession{}, errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+		}
+		if m.instruments == nil {
+			return store.ChatSession{}, errs.Internal("instrument resolver is not configured")
+		}
+		inst, err := m.instruments.InstrumentByTicker(ctx, ticker)
+		if err != nil {
+			return store.ChatSession{}, err
+		}
+		instrumentID = &inst.ID
+	}
+	return m.store.CreateChatSession(ctx, store.CreateChatSessionInput{
+		UserID:       userID,
+		Title:        title,
+		InstrumentID: instrumentID,
+	})
+}
+
+// ListSessions returns the user's sessions, most recently updated first.
+func (m *Manager) ListSessions(ctx context.Context, userID uuid.UUID, limit int) ([]store.ChatSession, error) {
+	if userID == uuid.Nil {
+		return nil, errs.Invalid("user_id must be a valid UUID")
+	}
+	if limit <= 0 {
+		limit = defaultSessionListLimit
+	}
+	return m.store.ChatSessions(ctx, userID, int32(limit))
+}
+
+// Session returns one owned session. Another user's session is reported as
+// not found (ownership is never revealed).
+func (m *Manager) Session(ctx context.Context, userID, sessionID uuid.UUID) (store.ChatSession, error) {
+	return m.ownedSession(ctx, userID, sessionID)
+}
+
+// DeleteSession deletes an owned session.
+func (m *Manager) DeleteSession(ctx context.Context, userID, sessionID uuid.UUID) error {
+	if _, err := m.ownedSession(ctx, userID, sessionID); err != nil {
+		return err
+	}
+	return m.store.DeleteChatSession(ctx, sessionID)
+}
+
+// Messages returns an owned session's messages in seq order.
+func (m *Manager) Messages(ctx context.Context, userID, sessionID uuid.UUID) ([]store.ChatMessage, error) {
+	if _, err := m.ownedSession(ctx, userID, sessionID); err != nil {
+		return nil, err
+	}
+	return m.store.ChatMessages(ctx, sessionID)
+}
+
+func (m *Manager) ownedSession(ctx context.Context, userID, sessionID uuid.UUID) (store.ChatSession, error) {
+	if userID == uuid.Nil {
+		return store.ChatSession{}, errs.Invalid("user_id must be a valid UUID")
+	}
+	if sessionID == uuid.Nil {
+		return store.ChatSession{}, errs.Invalid("session_id must be a valid UUID")
+	}
+	s, err := m.store.ChatSession(ctx, sessionID)
+	if err != nil {
+		return store.ChatSession{}, err
+	}
+	if s.UserID != userID {
+		return store.ChatSession{}, errs.NotFound("chat session not found")
+	}
+	return s, nil
+}
+
+// --- SendMessage ---
+
+// EvidenceSummary cites one evidence ref behind an answer.
+type EvidenceSummary struct {
+	Kind string
+	Type string
+	ID   string
+	AsOf *time.Time
+}
+
+// ToolCallSummary is one executed tool call in a turn.
+type ToolCallSummary struct {
+	Name   string
+	Status string
+}
+
+// SendResult is the outcome of one user turn.
+type SendResult struct {
+	Message   store.ChatMessage
+	Evidence  []EvidenceSummary
+	ToolCalls []ToolCallSummary
+}
+
+// SendMessage persists the user message, runs the bounded tool loop and
+// persists the final assistant message.
+func (m *Manager) SendMessage(ctx context.Context, sessionID, userID uuid.UUID, text string) (SendResult, error) {
+	if _, err := m.ownedSession(ctx, userID, sessionID); err != nil {
+		return SendResult{}, err
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return SendResult{}, errs.Invalid("message content is required")
+	}
+	if len([]rune(text)) > m.maxUserMessageChars {
+		return SendResult{}, errs.Invalid("message content must not exceed %d characters", m.maxUserMessageChars)
+	}
+	if m.llm == nil {
+		return SendResult{}, errs.Unavailable("llm not configured")
+	}
+
+	if _, err := m.persistMessage(ctx, store.CreateChatMessageInput{
+		SessionID: sessionID, Role: "user", Content: text,
+	}); err != nil {
+		return SendResult{}, err
+	}
+
+	historyRows, err := m.store.ChatMessages(ctx, sessionID)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if len(historyRows) > m.historyLimit {
+		historyRows = historyRows[len(historyRows)-m.historyLimit:]
+	}
+	history := make([]llm.Message, 0, len(historyRows))
+	for _, row := range historyRows {
+		history = append(history, toLLMMessage(row))
+	}
+
+	tools := m.toolSpecs()
+	evidence := []EvidenceSummary{}
+	seenEvidence := map[[3]string]struct{}{}
+	toolSummaries := []ToolCallSummary{}
+
+	var lastResp llm.Response
+	finalText := ""
+	finished := false
+
+loop:
+	for i := 0; i < m.maxIterations; i++ {
+		resp, err := m.llm.Complete(ctx, llm.Request{
+			SystemPrompt: SystemPrompt,
+			Messages:     history,
+			Tools:        tools,
+			MaxTokens:    2048,
+			Temperature:  0.2,
+		})
+		if err != nil {
+			return SendResult{}, mapLLMError(err)
+		}
+		lastResp = resp
+		if len(resp.ToolCalls) == 0 {
+			finalText = resp.Text
+			finished = true
+			break loop
+		}
+
+		assistantRow := toAssistantRow(resp)
+		if _, err := m.persistMessage(ctx, store.CreateChatMessageInput{
+			SessionID:     sessionID,
+			Role:          "assistant",
+			Content:       resp.Text,
+			ToolCalls:     assistantRow,
+			LLMProvider:   stringPtrOrNil(resp.Provider),
+			LLMModel:      stringPtrOrNil(resp.Model),
+			PromptVersion: stringPtr(PromptVersion),
+			InputTokens:   int32Ptr(resp.Usage.InputTokens),
+			OutputTokens:  int32Ptr(resp.Usage.OutputTokens),
+		}); err != nil {
+			return SendResult{}, err
+		}
+		history = append(history, llm.Message{Role: "assistant", Content: resp.Text, ToolCalls: append([]llm.ToolCall(nil), resp.ToolCalls...)})
+
+		for _, call := range resp.ToolCalls {
+			res, execErr := m.executeTool(ctx, userID, sessionID, call)
+			status := "ok"
+			if execErr != nil || res.Error != nil {
+				status = "error"
+			}
+			toolSummaries = append(toolSummaries, ToolCallSummary{Name: call.Name, Status: status})
+			for _, ev := range res.Evidence {
+				for _, ref := range ev.Refs {
+					triple := [3]string{ev.Kind, ref.Type, ref.ID}
+					if _, dup := seenEvidence[triple]; dup {
+						continue
+					}
+					seenEvidence[triple] = struct{}{}
+					evidence = append(evidence, EvidenceSummary{Kind: ev.Kind, Type: ref.Type, ID: ref.ID, AsOf: ev.AsOf})
+				}
+			}
+			content := res.MessageContent()
+			if _, err := m.persistMessage(ctx, store.CreateChatMessageInput{
+				SessionID: sessionID, Role: "tool", Content: content, ToolCallID: stringPtr(call.ID),
+			}); err != nil {
+				return SendResult{}, err
+			}
+			history = append(history, llm.Message{Role: "tool", ToolCallID: call.ID, Content: content})
+		}
+	}
+
+	if !finished {
+		finalText = loopLimitFallbackText
+		m.writeLoopLimitAudit(ctx, userID, sessionID)
+	}
+
+	finalMsg, err := m.persistMessage(ctx, store.CreateChatMessageInput{
+		SessionID:     sessionID,
+		Role:          "assistant",
+		Content:       finalText,
+		LLMProvider:   stringPtrOrNil(lastResp.Provider),
+		LLMModel:      stringPtrOrNil(lastResp.Model),
+		PromptVersion: stringPtr(PromptVersion),
+		InputTokens:   int32Ptr(lastResp.Usage.InputTokens),
+		OutputTokens:  int32Ptr(lastResp.Usage.OutputTokens),
+	})
+	if err != nil {
+		return SendResult{}, err
+	}
+	if evidence == nil {
+		evidence = []EvidenceSummary{}
+	}
+	if toolSummaries == nil {
+		toolSummaries = []ToolCallSummary{}
+	}
+	return SendResult{Message: finalMsg, Evidence: evidence, ToolCalls: toolSummaries}, nil
+}
+
+// ExplainInput selects exactly one prediction or decision to explain.
+type ExplainInput struct {
+	PredictionID *uuid.UUID
+	DecisionID   *uuid.UUID
+}
+
+// Explain runs the one-shot explanation flow: pre-fetch evidence, complete
+// once, and persist the explanation with the exact evidence JSON (+ audit
+// in the same store transaction).
+func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput) (store.Explanation, error) {
+	if userID == uuid.Nil {
+		return store.Explanation{}, errs.Invalid("user_id must be a valid UUID")
+	}
+	hasPred := in.PredictionID != nil && *in.PredictionID != uuid.Nil
+	hasDec := in.DecisionID != nil && *in.DecisionID != uuid.Nil
+	if hasPred == hasDec {
+		return store.Explanation{}, errs.Invalid("exactly one of prediction_id or decision_id is required")
+	}
+	if (in.PredictionID != nil && *in.PredictionID == uuid.Nil) || (in.DecisionID != nil && *in.DecisionID == uuid.Nil) {
+		return store.Explanation{}, errs.Invalid("prediction_id and decision_id must be valid UUIDs")
+	}
+	if m.llm == nil {
+		return store.Explanation{}, errs.Unavailable("llm not configured")
+	}
+	if m.predictions == nil {
+		return store.Explanation{}, errs.Internal("prediction reader is not configured")
+	}
+
+	var predictionID uuid.UUID
+	var decisionID *uuid.UUID
+	var decDetail *decision.Detail
+
+	if hasDec {
+		if m.decisions == nil {
+			return store.Explanation{}, errs.Internal("decision reader is not configured")
+		}
+		d, err := m.decisions.Decision(ctx, *in.DecisionID)
+		if err != nil {
+			return store.Explanation{}, err
+		}
+		decDetail = &d
+		predictionID = d.Decision.PredictionID
+		decisionID = &d.Decision.ID
+	} else {
+		predictionID = *in.PredictionID
+		if m.decisions != nil {
+			// Best-effort: attach the latest decision for this prediction
+			// when one exists; a missing decision is not an error.
+			if d, err := m.decisions.ForPrediction(ctx, predictionID); err == nil {
+				decDetail = &d
+				decisionID = &d.Decision.ID
+			}
+		}
+	}
+
+	detail, err := m.predictions.Prediction(ctx, predictionID)
+	if err != nil {
+		return store.Explanation{}, err
+	}
+	pred := detail.Prediction
+	if pred.ID != uuid.Nil {
+		predictionID = pred.ID
+	}
+
+	articles := m.fetchNewsBestEffort(ctx, detail)
+
+	evidence := buildExplainEvidence(detail, decDetail, articles)
+	evidenceJSON, err := json.Marshal(evidence)
+	if err != nil {
+		return store.Explanation{}, errs.Internal("failed to encode evidence")
+	}
+
+	wrapped := gateway.Result{Evidence: evidence}.MessageContent()
+	resp, err := m.llm.Complete(ctx, llm.Request{
+		SystemPrompt: SystemPrompt,
+		Messages:     []llm.Message{{Role: "user", Content: wrapped}},
+		Temperature:  0.2,
+		MaxTokens:    2048,
+	})
+	if err != nil {
+		return store.Explanation{}, mapLLMError(err)
+	}
+
+	provider := resp.Provider
+	if provider == "" {
+		provider = "unknown"
+	}
+	model := resp.Model
+	if model == "" {
+		model = "unknown"
+	}
+	predictionPtr := predictionID
+
+	actorID := userID
+	return m.store.CreateExplanation(ctx, store.CreateExplanationInput{
+		UserID:        userID,
+		PredictionID:  &predictionPtr,
+		DecisionID:    decisionID,
+		Body:          resp.Text,
+		Evidence:      evidenceJSON,
+		LLMProvider:   provider,
+		LLMModel:      model,
+		PromptVersion: PromptVersion,
+		ActionLog: &store.ActionLogInput{
+			ActorType:  "agent",
+			ActorID:    &actorID,
+			EventType:  "agent.explanation_created",
+			EntityType: "explanation",
+			Summary:    fmt.Sprintf("created explanation for prediction %s", predictionID),
+			InputSnapshot: map[string]any{
+				"prediction_id": predictionID.String(),
+				"decision_id":   uuidStringOrEmpty(decisionID),
+			},
+			OutputSnapshot: map[string]any{
+				"llm_provider":   provider,
+				"llm_model":      model,
+				"prompt_version": PromptVersion,
+				"evidence_kinds": evidenceKinds(evidence),
+			},
+		},
+	})
+}
+
+// Explanation returns one owned explanation. Another user's explanation is
+// reported as not found.
+func (m *Manager) Explanation(ctx context.Context, userID, id uuid.UUID) (store.Explanation, error) {
+	if userID == uuid.Nil {
+		return store.Explanation{}, errs.Invalid("user_id must be a valid UUID")
+	}
+	if id == uuid.Nil {
+		return store.Explanation{}, errs.Invalid("id must be a valid UUID")
+	}
+	e, err := m.store.Explanation(ctx, id)
+	if err != nil {
+		return store.Explanation{}, err
+	}
+	if e.UserID != userID {
+		return store.Explanation{}, errs.NotFound("explanation not found")
+	}
+	return e, nil
+}
+
+// --- helpers ---
+
+func (m *Manager) persistMessage(ctx context.Context, in store.CreateChatMessageInput) (store.ChatMessage, error) {
+	seq, err := m.store.NextMessageSeq(ctx, in.SessionID)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
+	in.Seq = seq
+	return m.store.CreateChatMessage(ctx, in)
+}
+
+func (m *Manager) toolSpecs() []llm.ToolSpec {
+	if m.gateway == nil {
+		return nil
+	}
+	specs := m.gateway.Specs()
+	out := make([]llm.ToolSpec, 0, len(specs))
+	for _, s := range specs {
+		out = append(out, llm.ToolSpec{Name: s.Name, Description: s.Description, InputSchema: s.InputSchema})
+	}
+	return out
+}
+
+func (m *Manager) executeTool(ctx context.Context, userID, sessionID uuid.UUID, call llm.ToolCall) (gateway.Result, error) {
+	if m.gateway == nil {
+		return gateway.Result{
+			ToolName: call.Name,
+			Error:    &gateway.ToolError{Kind: gateway.ErrKindInternal, Message: "internal error"},
+		}, nil
+	}
+	res, err := m.gateway.Execute(ctx, gateway.CallContext{
+		UserID:    userID,
+		SessionID: sessionID,
+	}, call.Name, call.Arguments)
+	if err != nil {
+		return gateway.Result{
+			ToolName: call.Name,
+			Error:    &gateway.ToolError{Kind: gateway.ErrKindInternal, Message: "internal error"},
+		}, err
+	}
+	if res.ToolName == "" {
+		res.ToolName = call.Name
+	}
+	return res, nil
+}
+
+func (m *Manager) writeLoopLimitAudit(ctx context.Context, userID, sessionID uuid.UUID) {
+	if m.audit == nil {
+		return
+	}
+	actorID := userID
+	sessionIDCopy := sessionID
+	_ = m.audit.Write(ctx, store.ActionLogInput{
+		ActorType:  "agent",
+		ActorID:    &actorID,
+		EventType:  "agent.loop_limit",
+		EntityType: "chat_session",
+		EntityID:   &sessionIDCopy,
+		Summary:    "agent reached the maximum tool iterations for a turn",
+		OutputSnapshot: map[string]any{
+			"max_iterations": m.maxIterations,
+		},
+	})
+}
+
+func (m *Manager) fetchNewsBestEffort(ctx context.Context, detail prediction.Detail) []store.NewsArticle {
+	if m.news == nil || strings.TrimSpace(detail.Ticker) == "" {
+		return nil
+	}
+	asOf := detail.Prediction.AsOfDate
+	if asOf.IsZero() {
+		return nil
+	}
+	from := asOf.AddDate(0, 0, -7)
+	y, mo, d := asOf.Date()
+	to := time.Date(y, mo, d, 23, 59, 59, 999999999, asOf.Location())
+	articles, err := m.news.Search(ctx, news.SearchInput{
+		Ticker: detail.Ticker,
+		From:   from,
+		To:     to,
+		Limit:  5,
+	})
+	if err != nil {
+		return nil
+	}
+	return articles
+}
+
+func buildExplainEvidence(detail prediction.Detail, decDetail *decision.Detail, articles []store.NewsArticle) []gateway.Evidence {
+	now := time.Now()
+	pred := detail.Prediction
+	asOf := pred.AsOfDate
+	var asOfPtr *time.Time
+	if !asOf.IsZero() {
+		t := asOf
+		asOfPtr = &t
+	}
+
+	horizon := pred.HorizonDays
+	if horizon == 0 {
+		horizon = detail.Model.HorizonDays
+	}
+	probabilities := pred.Probabilities
+	if probabilities == nil {
+		probabilities = map[string]float64{}
+	}
+	rawTop := any(nil)
+	if pred.RawTopClass != nil {
+		rawTop = *pred.RawTopClass
+	}
+	threshold := any(nil)
+	if pred.ConfidenceThresholdApplied != nil {
+		threshold = *pred.ConfidenceThresholdApplied
+	}
+
+	refs := []gateway.EvidenceRef{{Type: "prediction", ID: pred.ID.String()}}
+	if detail.Model.ID != uuid.Nil {
+		refs = append(refs, gateway.EvidenceRef{Type: "model", ID: detail.Model.ID.String()})
+	}
+
+	evidence := []gateway.Evidence{{
+		Kind:        gateway.KindMLEvidence,
+		Refs:        refs,
+		AsOf:        asOfPtr,
+		RetrievedAt: now,
+		Data: map[string]any{
+			"ticker":                       detail.Ticker,
+			"predicted_class":              pred.PredictedClass,
+			"probabilities":                probabilities,
+			"raw_top_class":                rawTop,
+			"horizon_days":                 horizon,
+			"confidence_threshold_applied": threshold,
+			"model":                        map[string]any{"name": detail.Model.Name, "version": detail.Model.Version},
+			"features_keys":                featureKeys(detail),
+		},
+	}}
+
+	// SHAP envelope.
+	displayNames := map[string]string{}
+	formulas := map[string]string{}
+	for _, f := range detail.ModelFeatures {
+		displayNames[f.FeatureKey] = f.DisplayName
+		formulas[f.FeatureKey] = f.Formula
+	}
+	shapClass := pred.PredictedClass
+	if pred.ShapClass != nil && *pred.ShapClass != "" {
+		shapClass = *pred.ShapClass
+	}
+	baseValue := any(nil)
+	if pred.ShapBaseValue != nil {
+		baseValue = *pred.ShapBaseValue
+	}
+	contributions := make([]map[string]any, 0, len(detail.Shap))
+	for _, sv := range detail.Shap {
+		name := displayNames[sv.FeatureKey]
+		if name == "" {
+			name = sv.FeatureKey
+		}
+		featureValue := any(nil)
+		if sv.FeatureValue != nil {
+			featureValue = *sv.FeatureValue
+		}
+		contributions = append(contributions, map[string]any{
+			"feature":       sv.FeatureKey,
+			"display_name":  name,
+			"formula":       formulas[sv.FeatureKey],
+			"shap_value":    sv.ShapValue,
+			"feature_value": featureValue,
+			"rank":          sv.Rank,
+		})
+	}
+	evidence = append(evidence, gateway.Evidence{
+		Kind:        gateway.KindMLEvidence,
+		Refs:        []gateway.EvidenceRef{{Type: "prediction", ID: pred.ID.String()}},
+		AsOf:        asOfPtr,
+		RetrievedAt: now,
+		Data: map[string]any{
+			"shap_class":    shapClass,
+			"base_value":    baseValue,
+			"contributions": contributions,
+		},
+	})
+
+	if decDetail != nil {
+		d := decDetail.Decision
+		evidence = append(evidence, gateway.Evidence{
+			Kind:        gateway.KindDecisionRecord,
+			Refs:        []gateway.EvidenceRef{{Type: "decision", ID: d.ID.String()}, {Type: "prediction", ID: d.PredictionID.String()}},
+			AsOf:        asOfPtr,
+			RetrievedAt: now,
+			Data: map[string]any{
+				"ticker":          decDetail.Ticker,
+				"action":          d.Action,
+				"status":          d.Status,
+				"summary":         d.Summary,
+				"reason_codes":    d.ReasonCodes,
+				"rules_version":   d.RulesVersion,
+				"rules_evaluated": d.RulesEvaluated,
+			},
+		})
+	}
+
+	if len(articles) > 0 {
+		newsRefs := make([]gateway.EvidenceRef, 0, len(articles))
+		articleMaps := make([]map[string]any, 0, len(articles))
+		for _, a := range articles {
+			newsRefs = append(newsRefs, gateway.EvidenceRef{Type: "news_article", ID: a.ID.String()})
+			summary := ""
+			if a.Summary != nil {
+				summary = *a.Summary
+			}
+			articleMaps = append(articleMaps, map[string]any{
+				"id":           a.ID.String(),
+				"title":        a.Title,
+				"summary":      summary,
+				"url":          a.URL,
+				"published_at": a.PublishedAt,
+				"source":       a.Source,
+			})
+		}
+		evidence = append(evidence, gateway.Evidence{
+			Kind:        gateway.KindNewsContext,
+			Refs:        newsRefs,
+			AsOf:        asOfPtr,
+			RetrievedAt: now,
+			Data:        map[string]any{"articles": articleMaps},
+		})
+	}
+
+	return evidence
+}
+
+func featureKeys(detail prediction.Detail) []string {
+	if len(detail.ModelFeatures) > 0 {
+		keys := make([]string, 0, len(detail.ModelFeatures))
+		for _, f := range detail.ModelFeatures {
+			keys = append(keys, f.FeatureKey)
+		}
+		sort.Strings(keys)
+		return keys
+	}
+	keys := make([]string, 0, len(detail.Prediction.Features))
+	for k := range detail.Prediction.Features {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func toLLMMessage(row store.ChatMessage) llm.Message {
+	msg := llm.Message{Role: row.Role, Content: row.Content}
+	if row.ToolCallID != nil {
+		msg.ToolCallID = *row.ToolCallID
+	}
+	for _, tc := range row.ToolCalls {
+		msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+	}
+	return msg
+}
+
+func toAssistantRow(resp llm.Response) []store.ToolCallRecord {
+	out := make([]store.ToolCallRecord, 0, len(resp.ToolCalls))
+	for _, tc := range resp.ToolCalls {
+		out = append(out, store.ToolCallRecord{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+	}
+	return out
+}
+
+func mapLLMError(err error) error {
+	if errs.IsKind(err, errs.KindUnavailable) {
+		return err
+	}
+	return errs.Unavailable("llm unavailable")
+}
+
+func stringPtr(s string) *string { v := s; return &v }
+
+func stringPtrOrNil(s string) *string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func int32Ptr(n int) *int32 {
+	v := int32(n)
+	return &v
+}
+
+func uuidStringOrEmpty(id *uuid.UUID) string {
+	if id == nil {
+		return ""
+	}
+	return id.String()
+}
+
+func evidenceKinds(evidence []gateway.Evidence) []string {
+	kinds := make([]string, 0, len(evidence))
+	for _, e := range evidence {
+		kinds = append(kinds, e.Kind)
+	}
+	return kinds
+}

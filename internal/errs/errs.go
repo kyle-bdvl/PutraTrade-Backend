@@ -24,6 +24,8 @@ const (
 	KindInternal     Kind = "internal"
 	KindUnauthorized Kind = "unauthorized"
 	KindForbidden    Kind = "forbidden"
+	// KindTooManyRequests is returned when a per-user rate limit is exceeded.
+	KindTooManyRequests Kind = "too_many_requests"
 )
 
 // StatusCode returns the HTTP status code associated with a Kind.
@@ -39,6 +41,8 @@ func (k Kind) StatusCode() int {
 		return http.StatusUnauthorized
 	case KindForbidden:
 		return http.StatusForbidden
+	case KindTooManyRequests:
+		return http.StatusTooManyRequests
 	case KindUnavailable:
 		return http.StatusServiceUnavailable
 	case KindInternal:
@@ -100,6 +104,8 @@ var (
 	ErrInternal     = New(KindInternal, "internal")
 	ErrUnauthorized = New(KindUnauthorized, "unauthorized")
 	ErrForbidden    = New(KindForbidden, "forbidden")
+	// ErrTooManyRequests is the sentinel for KindTooManyRequests.
+	ErrTooManyRequests = New(KindTooManyRequests, "too many requests")
 )
 
 // Constructors returning errors of the common kinds.
@@ -129,4 +135,9 @@ func Unauthorized(format string, args ...any) error {
 
 func Forbidden(format string, args ...any) error {
 	return New(KindForbidden, fmt.Sprintf(format, args...))
+}
+
+// TooManyRequests returns a rate-limit error of KindTooManyRequests (HTTP 429).
+func TooManyRequests(format string, args ...any) error {
+	return New(KindTooManyRequests, fmt.Sprintf(format, args...))
 }

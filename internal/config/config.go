@@ -14,14 +14,15 @@ import (
 type Config struct {
 	Environment string `env:"ENVIRONMENT"`
 
-	Server   ServerConfig   `envPrefix:"APP_SERVER_"`
-	Database DatabaseConfig `envPrefix:"APP_DATABASE_"`
-	Auth     AuthConfig     `envPrefix:"APP_AUTH_"`
-	ML       MLConfig       `envPrefix:"APP_ML_"`
-	LLM      LLMConfig      `envPrefix:"APP_LLM_"`
-	News     NewsConfig     `envPrefix:"APP_NEWS_"`
-	Agent    AgentConfig    `envPrefix:"APP_AGENT_"`
-	Decision DecisionConfig `envPrefix:"APP_DECISION_"`
+	Server    ServerConfig    `envPrefix:"APP_SERVER_"`
+	Database  DatabaseConfig  `envPrefix:"APP_DATABASE_"`
+	Auth      AuthConfig      `envPrefix:"APP_AUTH_"`
+	ML        MLConfig        `envPrefix:"APP_ML_"`
+	LLM       LLMConfig       `envPrefix:"APP_LLM_"`
+	News      NewsConfig      `envPrefix:"APP_NEWS_"`
+	Agent     AgentConfig     `envPrefix:"APP_AGENT_"`
+	Decision  DecisionConfig  `envPrefix:"APP_DECISION_"`
+	RateLimit RateLimitConfig `envPrefix:"APP_RATE_LIMIT_"`
 }
 
 type ServerConfig struct {
@@ -63,6 +64,16 @@ type AgentConfig struct {
 	ToolTimeout         time.Duration `env:"TOOL_TIMEOUT" envDefault:"10s"`
 	ToolResultMaxBytes  int           `env:"TOOL_RESULT_MAX_BYTES" envDefault:"16384"`
 	MaxUserMessageChars int           `env:"MAX_USER_MESSAGE_CHARS" envDefault:"2000"`
+}
+
+// RateLimitConfig holds the per-user token-bucket limits applied strictly to
+// POST /predictions and to all /agent/* routes (SKILL 8.2, 12). Values are
+// requests per minute plus an allowed burst.
+type RateLimitConfig struct {
+	PredictionPerMin int `env:"PREDICTION_PER_MIN" envDefault:"10"`
+	PredictionBurst  int `env:"PREDICTION_BURST" envDefault:"5"`
+	AgentPerMin      int `env:"AGENT_PER_MIN" envDefault:"30"`
+	AgentBurst       int `env:"AGENT_BURST" envDefault:"10"`
 }
 
 type DecisionConfig struct {
@@ -108,6 +119,12 @@ func Default() Config {
 			PredictionMaxAgeDays: 3,
 			DefaultMinConfidence: 0.5,
 		},
+		RateLimit: RateLimitConfig{
+			PredictionPerMin: 10,
+			PredictionBurst:  5,
+			AgentPerMin:      30,
+			AgentBurst:       10,
+		},
 	}
 }
 
@@ -140,6 +157,11 @@ func (c Config) Validate() error {
 	check("server.shutdown_timeout", c.Server.ShutdownTimeout > 0)
 
 	check("database.dsn", c.Database.DSN != "")
+
+	check("ratelimit.prediction_per_min", c.RateLimit.PredictionPerMin > 0)
+	check("ratelimit.prediction_burst", c.RateLimit.PredictionBurst > 0)
+	check("ratelimit.agent_per_min", c.RateLimit.AgentPerMin > 0)
+	check("ratelimit.agent_burst", c.RateLimit.AgentBurst > 0)
 
 	return errors.Join(invalid...)
 }

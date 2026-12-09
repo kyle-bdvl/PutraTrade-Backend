@@ -16,20 +16,18 @@ CREATE TABLE action_logs (
 CREATE INDEX idx_action_logs_entity ON action_logs (entity_type, entity_id, occurred_at DESC);
 CREATE INDEX idx_action_logs_occurred ON action_logs (occurred_at DESC, id DESC);
 
--- +goose StatementBegin
-CREATE OR REPLACE FUNCTION audit_action_logs_immutable() RETURNS TRIGGER AS $$
-BEGIN
-    RAISE EXCEPTION 'action_logs is append-only';
-END;
-$$ LANGUAGE plpgsql;
--- +goose StatementEnd
-
-CREATE TRIGGER action_logs_immutable BEFORE UPDATE OR DELETE ON action_logs
-    FOR EACH ROW EXECUTE FUNCTION audit_action_logs_immutable();
+-- Append-only enforcement via rules instead of a PL/pgSQL trigger function.
+-- The function body contained internal semicolons, so it needed goose's
+-- StatementBegin/StatementEnd wrapping and was misparsed as a syntax error
+-- by plain SQL tooling that splits statements on semicolons. Rules rewrite
+-- UPDATE/DELETE on action_logs to no-ops (0 rows affected, rows intact);
+-- note this silently ignores the attempt rather than raising an exception.
+CREATE RULE action_logs_no_update AS ON UPDATE TO action_logs DO INSTEAD NOTHING;
+CREATE RULE action_logs_no_delete AS ON DELETE TO action_logs DO INSTEAD NOTHING;
 
 -- +goose Down
-DROP TRIGGER IF EXISTS action_logs_immutable ON action_logs;
-DROP FUNCTION IF EXISTS audit_action_logs_immutable();
+DROP RULE IF EXISTS action_logs_no_delete ON action_logs;
+DROP RULE IF EXISTS action_logs_no_update ON action_logs;
 DROP INDEX IF EXISTS idx_action_logs_occurred;
 DROP INDEX IF EXISTS idx_action_logs_entity;
 DROP TABLE IF EXISTS action_logs;

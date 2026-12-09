@@ -1,6 +1,6 @@
 -- name: ListInstruments :many
 SELECT * FROM instruments
-WHERE (kind = @kind OR kind = '') AND is_active = @active
+WHERE (@kind::text = '' OR kind = @kind::text) AND is_active = @active
 ORDER BY ticker;
 
 -- name: GetInstrument :one

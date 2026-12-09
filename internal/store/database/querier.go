@@ -12,33 +12,58 @@ import (
 
 type Querier interface {
 	CreateActionLog(ctx context.Context, arg CreateActionLogParams) (ActionLog, error)
+	CreateChatMessage(ctx context.Context, arg CreateChatMessageParams) (ChatMessage, error)
+	CreateChatSession(ctx context.Context, arg CreateChatSessionParams) (ChatSession, error)
+	CreateDecision(ctx context.Context, arg CreateDecisionParams) (Decision, error)
+	CreateExplanation(ctx context.Context, arg CreateExplanationParams) (Explanation, error)
 	CreateModel(ctx context.Context, arg CreateModelParams) (MlModel, error)
 	CreateModelFeature(ctx context.Context, arg CreateModelFeatureParams) error
 	CreatePrediction(ctx context.Context, arg CreatePredictionParams) (Prediction, error)
 	CreateShapValue(ctx context.Context, arg CreateShapValueParams) error
+	CreateToolCall(ctx context.Context, arg CreateToolCallParams) (AgentToolCall, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteChatSession(ctx context.Context, id uuid.UUID) error
 	DeleteModelFeatures(ctx context.Context, modelID uuid.UUID) error
-	GetActiveModelForInstrument(ctx context.Context, instrumentID uuid.UUID) (MlModel, error)
+	GetActionLog(ctx context.Context, id uuid.UUID) (ActionLog, error)
+	GetActiveModelForInstrument(ctx context.Context, arg GetActiveModelForInstrumentParams) (MlModel, error)
+	GetChatSession(ctx context.Context, id uuid.UUID) (ChatSession, error)
+	GetDecision(ctx context.Context, id uuid.UUID) (Decision, error)
+	GetExplanation(ctx context.Context, id uuid.UUID) (Explanation, error)
 	GetGlossaryTerm(ctx context.Context, key string) (GlossaryTerm, error)
 	GetInstrument(ctx context.Context, id uuid.UUID) (Instrument, error)
 	GetInstrumentByTicker(ctx context.Context, ticker string) (Instrument, error)
 	GetLatestMarketBar(ctx context.Context, instrumentID uuid.UUID) (MarketBar, error)
 	GetLatestPredictionForInstrument(ctx context.Context, instrumentID uuid.UUID) (Prediction, error)
 	GetModel(ctx context.Context, id uuid.UUID) (MlModel, error)
+	GetNewsArticle(ctx context.Context, id uuid.UUID) (NewsArticle, error)
 	GetPrediction(ctx context.Context, id uuid.UUID) (Prediction, error)
 	GetPredictionByModelAndDate(ctx context.Context, arg GetPredictionByModelAndDateParams) (Prediction, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (User, error)
+	LinkNewsInstrument(ctx context.Context, arg LinkNewsInstrumentParams) error
+	ListActionLogs(ctx context.Context, arg ListActionLogsParams) ([]ActionLog, error)
+	ListChatMessages(ctx context.Context, sessionID uuid.UUID) ([]ChatMessage, error)
+	ListChatSessions(ctx context.Context, arg ListChatSessionsParams) ([]ChatSession, error)
+	ListDecisions(ctx context.Context, arg ListDecisionsParams) ([]Decision, error)
+	ListDecisionsByPrediction(ctx context.Context, arg ListDecisionsByPredictionParams) ([]Decision, error)
+	ListExplanations(ctx context.Context, arg ListExplanationsParams) ([]Explanation, error)
 	ListGlossaryTerms(ctx context.Context) ([]GlossaryTerm, error)
 	ListInstruments(ctx context.Context, arg ListInstrumentsParams) ([]Instrument, error)
 	ListMarketBars(ctx context.Context, arg ListMarketBarsParams) ([]MarketBar, error)
 	ListModelFeatures(ctx context.Context, modelID uuid.UUID) ([]ModelFeature, error)
 	ListModels(ctx context.Context, status string) ([]MlModel, error)
+	ListNews(ctx context.Context, arg ListNewsParams) ([]NewsArticle, error)
+	ListNewsInstrumentIDs(ctx context.Context, articleIds []uuid.UUID) ([]ListNewsInstrumentIDsRow, error)
 	ListPredictions(ctx context.Context, arg ListPredictionsParams) ([]Prediction, error)
 	ListShapValues(ctx context.Context, predictionID uuid.UUID) ([]PredictionShapValue, error)
+	ListToolCallsBySession(ctx context.Context, arg ListToolCallsBySessionParams) ([]AgentToolCall, error)
+	LockChatSession(ctx context.Context, sessionID string) error
+	NextMessageSeq(ctx context.Context, sessionID uuid.UUID) (int32, error)
 	RetireActiveModels(ctx context.Context, arg RetireActiveModelsParams) error
 	SetModelStatus(ctx context.Context, arg SetModelStatusParams) error
+	UpdateDecisionStatus(ctx context.Context, arg UpdateDecisionStatusParams) (int64, error)
 	UpsertMarketBar(ctx context.Context, arg UpsertMarketBarParams) error
+	UpsertNewsArticle(ctx context.Context, arg UpsertNewsArticleParams) (NewsArticle, error)
 }
 
 var _ Querier = (*Queries)(nil)

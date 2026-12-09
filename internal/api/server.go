@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"putra-trade/internal/agent/gateway"
 	"putra-trade/internal/config"
 	"putra-trade/internal/mlclient"
 	"putra-trade/internal/store"
@@ -20,10 +21,13 @@ type Options struct {
 }
 
 type Server struct {
-	store      *store.Store
-	logger     *slog.Logger
-	config     *config.Config
-	ml         *mlclient.Client
+	store  *store.Store
+	logger *slog.Logger
+	config *config.Config
+	ml     *mlclient.Client
+	// gateway is the Phase 7 tool gateway, built in newRouter and consumed
+	// by the Phase 8 agent manager built alongside it.
+	gateway    *gateway.Gateway
 	httpServer *http.Server
 }
 

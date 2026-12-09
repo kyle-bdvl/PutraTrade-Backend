@@ -37,7 +37,7 @@ INSERT INTO ml_models (
     $8,
     $9,
     $10,
-    $11
+    'staging'
 )
 ON CONFLICT (name, version) DO UPDATE SET
     instrument_id = EXCLUDED.instrument_id,
@@ -62,7 +62,6 @@ type CreateModelParams struct {
 	TrainingInfo        json.RawMessage `json:"training_info"`
 	EvaluationInfo      json.RawMessage `json:"evaluation_info"`
 	FeatureSchemaHash   string          `json:"feature_schema_hash"`
-	Status              string          `json:"status"`
 }
 
 func (q *Queries) CreateModel(ctx context.Context, arg CreateModelParams) (MlModel, error) {
@@ -77,7 +76,6 @@ func (q *Queries) CreateModel(ctx context.Context, arg CreateModelParams) (MlMod
 		arg.TrainingInfo,
 		arg.EvaluationInfo,
 		arg.FeatureSchemaHash,
-		arg.Status,
 	)
 	var i MlModel
 	err := row.Scan(
@@ -155,12 +153,18 @@ const getActiveModelForInstrument = `-- name: GetActiveModelForInstrument :one
 SELECT id, name, version, instrument_id, horizon_days, classes, confidence_threshold, target_definition, training_info, evaluation_info, feature_schema_hash, status, registered_at FROM ml_models
 WHERE instrument_id = $1
   AND status = 'active'
+  AND ($2::int IS NULL OR horizon_days = $2::int)
 ORDER BY registered_at DESC
 LIMIT 1
 `
 
-func (q *Queries) GetActiveModelForInstrument(ctx context.Context, instrumentID uuid.UUID) (MlModel, error) {
-	row := q.db.QueryRow(ctx, getActiveModelForInstrument, instrumentID)
+type GetActiveModelForInstrumentParams struct {
+	InstrumentID uuid.UUID   `json:"instrument_id"`
+	HorizonDays  pgtype.Int4 `json:"horizon_days"`
+}
+
+func (q *Queries) GetActiveModelForInstrument(ctx context.Context, arg GetActiveModelForInstrumentParams) (MlModel, error) {
+	row := q.db.QueryRow(ctx, getActiveModelForInstrument, arg.InstrumentID, arg.HorizonDays)
 	var i MlModel
 	err := row.Scan(
 		&i.ID,

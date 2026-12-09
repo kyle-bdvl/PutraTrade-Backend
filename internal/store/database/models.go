@@ -26,6 +26,73 @@ type ActionLog struct {
 	OutputSnapshot json.RawMessage `json:"output_snapshot"`
 }
 
+type AgentToolCall struct {
+	ID           uuid.UUID       `json:"id"`
+	SessionID    uuid.UUID       `json:"session_id"`
+	MessageID    pgtype.UUID     `json:"message_id"`
+	ToolName     string          `json:"tool_name"`
+	Arguments    json.RawMessage `json:"arguments"`
+	Status       string          `json:"status"`
+	ErrorKind    *string         `json:"error_kind"`
+	Result       []byte          `json:"result"`
+	EvidenceRefs json.RawMessage `json:"evidence_refs"`
+	DurationMs   int32           `json:"duration_ms"`
+	CreatedAt    time.Time       `json:"created_at"`
+}
+
+type ChatMessage struct {
+	ID            uuid.UUID   `json:"id"`
+	SessionID     uuid.UUID   `json:"session_id"`
+	Seq           int32       `json:"seq"`
+	Role          string      `json:"role"`
+	Content       string      `json:"content"`
+	ToolCalls     []byte      `json:"tool_calls"`
+	ToolCallID    *string     `json:"tool_call_id"`
+	LlmProvider   *string     `json:"llm_provider"`
+	LlmModel      *string     `json:"llm_model"`
+	PromptVersion *string     `json:"prompt_version"`
+	InputTokens   pgtype.Int4 `json:"input_tokens"`
+	OutputTokens  pgtype.Int4 `json:"output_tokens"`
+	CreatedAt     time.Time   `json:"created_at"`
+}
+
+type ChatSession struct {
+	ID           uuid.UUID   `json:"id"`
+	UserID       uuid.UUID   `json:"user_id"`
+	Title        string      `json:"title"`
+	InstrumentID pgtype.UUID `json:"instrument_id"`
+	CreatedAt    time.Time   `json:"created_at"`
+	UpdatedAt    time.Time   `json:"updated_at"`
+}
+
+type Decision struct {
+	ID             uuid.UUID       `json:"id"`
+	PredictionID   uuid.UUID       `json:"prediction_id"`
+	InstrumentID   uuid.UUID       `json:"instrument_id"`
+	Action         string          `json:"action"`
+	Status         string          `json:"status"`
+	RulesVersion   string          `json:"rules_version"`
+	RulesEvaluated json.RawMessage `json:"rules_evaluated"`
+	ReasonCodes    []string        `json:"reason_codes"`
+	Summary        string          `json:"summary"`
+	CreatedBy      string          `json:"created_by"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+type Explanation struct {
+	ID            uuid.UUID       `json:"id"`
+	UserID        uuid.UUID       `json:"user_id"`
+	SessionID     pgtype.UUID     `json:"session_id"`
+	PredictionID  pgtype.UUID     `json:"prediction_id"`
+	DecisionID    pgtype.UUID     `json:"decision_id"`
+	Body          string          `json:"body"`
+	Evidence      json.RawMessage `json:"evidence"`
+	LlmProvider   string          `json:"llm_provider"`
+	LlmModel      string          `json:"llm_model"`
+	PromptVersion string          `json:"prompt_version"`
+	CreatedAt     time.Time       `json:"created_at"`
+}
+
 type GlossaryTerm struct {
 	Key                 string    `json:"key"`
 	Title               string    `json:"title"`
@@ -87,6 +154,23 @@ type ModelFeature struct {
 	Category    string    `json:"category"`
 	Formula     string    `json:"formula"`
 	GlossaryKey *string   `json:"glossary_key"`
+}
+
+type NewsArticle struct {
+	ID          uuid.UUID `json:"id"`
+	Source      string    `json:"source"`
+	Url         string    `json:"url"`
+	Title       string    `json:"title"`
+	Summary     *string   `json:"summary"`
+	PublishedAt time.Time `json:"published_at"`
+	Language    *string   `json:"language"`
+	FetchedAt   time.Time `json:"fetched_at"`
+}
+
+type NewsArticleInstrument struct {
+	ArticleID    uuid.UUID `json:"article_id"`
+	InstrumentID uuid.UUID `json:"instrument_id"`
+	MatchMethod  string    `json:"match_method"`
 }
 
 type Prediction struct {

@@ -3,7 +3,8 @@
 INSERT INTO instruments (ticker, name, kind, sector, exchange, profile, description, is_active) VALUES
     ('1155.KL', 'Maybank Investment Bank Berhad', 'stock', 'Banking', 'XKLS', 'dividend', 'Maybank Investment Bank Berhad - banking sector blue chip known for dividend yield.', true),
     ('0097.KL', 'ViTrox Semiconductor Berhad', 'stock', 'Semiconductor Equipment', 'XKLS', 'cyclical', 'ViTrox Semiconductor Berhad - semiconductor equipment maker known for cyclical demand.', true),
-    ('^KLSE', 'FBM Kuala Lumpur Composite Index', 'index', NULL, 'XKLS', NULL, 'FBM Kuala Lumpur Composite Index - the benchmark index of the Bursa Malaysia market.', true);
+    ('^KLSE', 'FBM Kuala Lumpur Composite Index', 'index', NULL, 'XKLS', NULL, 'FBM Kuala Lumpur Composite Index - the benchmark index of the Bursa Malaysia market.', true)
+ON CONFLICT (ticker) DO NOTHING;
 
 INSERT INTO glossary_terms (key, title, category, beginner_description, how_to_read) VALUES
     ('rsi', 'Relative Strength Index (RSI)', 'momentum', 'The Relative Strength Index (RSI) is a momentum oscillator that measures the speed and magnitude of recent price changes to indicate overbought or oversold conditions.', NULL),
@@ -17,8 +18,25 @@ INSERT INTO glossary_terms (key, title, category, beginner_description, how_to_r
     ('relative_strength', 'Relative Strength vs KLCI', 'indexing', 'Relative strength compares an instrument against the FBM Kuala Lumpur Composite Index to see if it is outperforming the market.', NULL),
     ('shap', 'SHAP', 'model', 'SHAP (SHapley Additive exPlanations) explains how each feature contributed to a machine learning prediction.', NULL),
     ('prediction_probability', 'Prediction Probability', 'model', 'A prediction probability is the model confidence that the predicted class will occur, expressed as a value between zero and one.', NULL),
-    ('confidence_threshold', 'Confidence Threshold', 'model', 'A confidence threshold is the minimum probability required for a prediction to be accepted as valid.', NULL);
+    ('confidence_threshold', 'Confidence Threshold', 'model', 'A confidence threshold is the minimum probability required for a prediction to be accepted as valid.', NULL)
+ON CONFLICT (key) DO NOTHING;
 
 -- +goose Down
-DELETE FROM glossary_terms;
-DELETE FROM instruments;
+-- Only remove seed rows that nothing references yet: on a used database the
+-- plain DELETEs below fail with FK violations (model_features.glossary_key,
+-- market_bars/ml_models/predictions/news_article_instruments/decisions/
+-- chat_sessions.instrument_id), which would break `goose down`/`redo`/`reset`.
+-- Referenced seed rows are deliberately left in place rather than destroying
+-- the rows that depend on them; a full reset drops the tables right after.
+DELETE FROM glossary_terms g
+WHERE g.key IN ('rsi', 'macd', 'sma', 'adx', 'atr', 'volatility', 'volume_ratio', 'high_52_week', 'relative_strength', 'shap', 'prediction_probability', 'confidence_threshold')
+  AND NOT EXISTS (SELECT 1 FROM model_features mf WHERE mf.glossary_key = g.key);
+
+DELETE FROM instruments i
+WHERE i.ticker IN ('1155.KL', '0097.KL', '^KLSE')
+  AND NOT EXISTS (SELECT 1 FROM market_bars mb WHERE mb.instrument_id = i.id)
+  AND NOT EXISTS (SELECT 1 FROM ml_models m WHERE m.instrument_id = i.id)
+  AND NOT EXISTS (SELECT 1 FROM predictions p WHERE p.instrument_id = i.id)
+  AND NOT EXISTS (SELECT 1 FROM news_article_instruments nai WHERE nai.instrument_id = i.id)
+  AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.instrument_id = i.id)
+  AND NOT EXISTS (SELECT 1 FROM chat_sessions cs WHERE cs.instrument_id = i.id);

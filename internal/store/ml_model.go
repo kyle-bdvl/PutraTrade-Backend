@@ -127,11 +127,9 @@ func (s *Store) UpsertModel(ctx context.Context, in CreateModelInput) (MLModel, 
 	var out database.MlModel
 
 	err := s.ExecTx(ctx, func(q *database.Queries) error {
-		status := in.Status
-		if status == "" {
-			status = "staging"
-		}
-
+		// CreateModel always inserts as 'staging' (see db/queries/ml_models.sql);
+		// promotion to 'active' happens only via SetModelStatus. in.Status is
+		// preserved on conflict and otherwise ignored.
 		model, err := q.CreateModel(ctx, database.CreateModelParams{
 			Name:                in.Name,
 			Version:             in.Version,
@@ -143,7 +141,6 @@ func (s *Store) UpsertModel(ctx context.Context, in CreateModelInput) (MLModel, 
 			TrainingInfo:        marshalStringMap(in.TrainingInfo),
 			EvaluationInfo:      marshalObject(in.EvaluationInfo),
 			FeatureSchemaHash:   in.FeatureSchemaHash,
-			Status:              status,
 		})
 		if err != nil {
 			return err
@@ -215,7 +212,10 @@ func (s *Store) Model(ctx context.Context, id uuid.UUID) (MLModel, []ModelFeatur
 // ActiveModelForInstrument returns the active model for an instrument together
 // with its ordered feature definitions.
 func (s *Store) ActiveModelForInstrument(ctx context.Context, instrumentID uuid.UUID) (MLModel, []ModelFeature, error) {
-	model, err := s.queries.GetActiveModelForInstrument(ctx, instrumentID)
+	model, err := s.queries.GetActiveModelForInstrument(ctx, database.GetActiveModelForInstrumentParams{
+		InstrumentID: instrumentID,
+		HorizonDays:  pgtype.Int4{}, // NULL = newest active across horizons (legacy behavior)
+	})
 	if err != nil {
 		return MLModel{}, nil, s.MapError(err)
 	}
