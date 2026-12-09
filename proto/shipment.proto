@@ -1,0 +1,57 @@
+syntax = "proto3";
+package putratrademl.shipment;
+
+message ListModelRequest{}
+message ListModelResponse{ repeated string tickers = 1; }   // tickers only
+
+enum ClassLabel {
+  CLASS_LABEL_UNSPECIFIED = 0;
+  STILL = 1;
+  UP = 2;
+  DOWN = 3;
+}
+
+message NamedFeature { string name = 1; double value = 2; }
+message GetModelInfoRequest { string ticker = 1; }          // e.g. "1155.KL"
+
+message ModelInfo {
+  string ticker = 1;  string model_name = 2;  string model_version = 3;  string model_type = 4;
+  int32 prediction_horizon = 5;
+  repeated ClassLabel class_labels = 6;
+  repeated string feature_names = 7;          // exact order expected by the model
+  int32 expected_feature_count = 8;
+  string training_data_cutoff = 9;  string training_timestamp = 10;
+  bool available = 11;
+  string prediction_policy = 12;
+}
+
+message PredictRequest {
+  string ticker = 1;
+  repeated NamedFeature features = 2;
+  string prediction_timestamp = 3;            // ISO-8601; empty = now
+}
+message ClassProbability { ClassLabel label = 1; double probability = 2; }
+message FeatureContribution { string feature = 1; double feature_value = 2; double shap_value = 3; }
+message ModelReference { string name = 1; string version = 2; int32 prediction_horizon = 3; }
+message PredictionExplanation {
+  repeated FeatureContribution predicted_class_shap = 1;
+  map<string, double> feature_values = 2;
+  string shap_scale = 3;                      // raw class margin, not probability
+  double shap_base_value = 4;
+}
+message PredictionMetadata { string prediction_timestamp = 1; bool experimental = 2; string prediction_policy = 3; }
+message PredictResponse {
+  string ticker = 1;
+  ClassLabel prediction = 2;
+  string predicted_label = 3;
+  repeated ClassProbability probabilities = 4;
+  ModelReference model = 5;
+  PredictionExplanation explanation = 6;
+  PredictionMetadata metadata = 7;
+}
+
+service ShipmentService {
+  rpc ListModels(ListModelRequest) returns (ListModelResponse);
+  rpc GetModelInfo(GetModelInfoRequest) returns (ModelInfo);
+  rpc Predict(PredictRequest) returns (PredictResponse);
+}
