@@ -259,7 +259,7 @@ func samplePredictionDetail(predID uuid.UUID) prediction.Detail {
 }
 
 func newTestManager(fs *fakeStore, fl *fakeLLM, gw *fakeGateway, audit *fakeAudit) *Manager {
-	return New(fs, fl, gw, audit, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{})
+	return New(fs, fl, gw, audit, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, Config{})
 }
 
 func TestSendMessageMultiStep(t *testing.T) {
@@ -349,7 +349,7 @@ func TestSendMessageLoopLimitFallbackAndAudit(t *testing.T) {
 		return gateway.Result{ToolName: name}, nil
 	}}
 	audit := &fakeAudit{}
-	m := New(fs, llmFake, gw, audit, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, WithMaxIterations(2))
+	m := New(fs, llmFake, gw, audit, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, Config{MaxIterations: 2})
 	session, _ := m.CreateSession(ctx, userID, CreateSessionInput{})
 
 	res, err := m.SendMessage(ctx, session.ID, userID, "news?")
@@ -434,7 +434,7 @@ func TestSendMessageTextValidation(t *testing.T) {
 	ctx := context.Background()
 	userID := uuid.New()
 	fs := newFakeStore()
-	m := New(fs, &fakeLLM{}, &fakeGateway{}, &fakeAudit{}, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, WithMaxUserMessageChars(5))
+	m := New(fs, &fakeLLM{}, &fakeGateway{}, &fakeAudit{}, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, Config{MaxUserMessageChars: 5})
 	session, _ := m.CreateSession(ctx, userID, CreateSessionInput{})
 
 	if _, err := m.SendMessage(ctx, session.ID, userID, "   "); !errs.IsKind(err, errs.KindInvalid) {
@@ -456,7 +456,7 @@ func TestCreateSessionTickerResolution(t *testing.T) {
 	instr := &fakeInstruments{byTicker: map[string]store.Instrument{
 		"1155.KL": {ID: instID, Ticker: "1155.KL"},
 	}}
-	m := New(fs, &fakeLLM{}, &fakeGateway{}, &fakeAudit{}, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, instr)
+	m := New(fs, &fakeLLM{}, &fakeGateway{}, &fakeAudit{}, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, instr, Config{})
 
 	ticker := "1155.KL"
 	s, err := m.CreateSession(ctx, userID, CreateSessionInput{Ticker: &ticker})
@@ -494,7 +494,7 @@ func TestExplainHappyPathStoresEvidence(t *testing.T) {
 		PublishedAt: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC),
 	}}}
 	llmFake := &fakeLLM{responses: []llm.Response{{Text: "explanation body", Provider: "fake", Model: "m1"}}}
-	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, newsFake, &fakeInstruments{})
+	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, newsFake, &fakeInstruments{}, Config{})
 
 	e, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &predID})
 	if err != nil {
@@ -531,7 +531,7 @@ func TestExplainDecisionPathXref(t *testing.T) {
 		}, Ticker: "1155.KL"}, nil
 	}}
 	llmFake := &fakeLLM{responses: []llm.Response{{Text: "body", Provider: "fake", Model: "m1"}}}
-	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, decs, &fakeNews{}, &fakeInstruments{})
+	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, decs, &fakeNews{}, &fakeInstruments{}, Config{})
 
 	e, err := m.Explain(ctx, userID, ExplainInput{DecisionID: &decID})
 	if err != nil {
@@ -571,7 +571,7 @@ func TestExplainNewsFailureTolerated(t *testing.T) {
 	}}
 	newsFake := &fakeNews{err: errs.Unavailable("news down")}
 	llmFake := &fakeLLM{responses: []llm.Response{{Text: "body", Provider: "fake", Model: "m1"}}}
-	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, newsFake, &fakeInstruments{})
+	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, newsFake, &fakeInstruments{}, Config{})
 
 	e, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &predID})
 	if err != nil {
@@ -591,7 +591,7 @@ func TestExplainLLMErrorNoCreate(t *testing.T) {
 		return samplePredictionDetail(predID), nil
 	}}
 	llmFake := &fakeLLM{err: errs.Unavailable("llm down")}
-	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{})
+	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, Config{})
 
 	_, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &predID})
 	if !errs.IsKind(err, errs.KindUnavailable) {

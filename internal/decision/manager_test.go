@@ -185,7 +185,7 @@ func TestEvaluateTable(t *testing.T) {
 				},
 			}
 			exec := &mockExecutor{}
-			m := New(s, WithExecutor(exec), WithNow(fixedNow()))
+			m := New(s, Config{Executor: exec, Now: fixedNow()})
 
 			detail, err := m.Evaluate(context.Background(), pred.ID, nil)
 			if err != nil {
@@ -238,7 +238,7 @@ func TestEvaluateTable(t *testing.T) {
 
 func TestEvaluateActorAndNotFound(t *testing.T) {
 	s := &mockStore{}
-	m := New(s, WithNow(fixedNow()))
+	m := New(s, Config{Now: fixedNow()})
 	actor := uuid.New()
 	detail, err := m.Evaluate(context.Background(), uuid.New(), &actor)
 	if err != nil {
@@ -258,7 +258,7 @@ func TestEvaluateActorAndNotFound(t *testing.T) {
 
 	missing := New(&mockStore{predictionFn: func(context.Context, uuid.UUID) (store.Prediction, error) {
 		return store.Prediction{}, errs.NotFound("prediction not found")
-	}}, WithNow(fixedNow()))
+	}}, Config{Now: fixedNow()})
 	if _, err := missing.Evaluate(context.Background(), uuid.New(), nil); !errs.IsKind(err, errs.KindNotFound) {
 		t.Errorf("missing prediction error = %v, want not found", err)
 	}
@@ -278,7 +278,7 @@ func TestDecisionAndDecisions(t *testing.T) {
 			return []store.Decision{{ID: uuid.New(), Action: "CLOSE", Status: "proposed", InstrumentID: instrumentID}}, &next, nil
 		},
 	}
-	m := New(s, WithNow(fixedNow()))
+	m := New(s, Config{Now: fixedNow()})
 	ctx := context.Background()
 
 	detail, err := m.Decision(ctx, uuid.New())
@@ -328,7 +328,7 @@ func TestForPrediction(t *testing.T) {
 			return store.Instrument{ID: instID, Ticker: "1155.KL"}, nil
 		},
 	}
-	m := New(s, WithNow(fixedNow()))
+	m := New(s, Config{Now: fixedNow()})
 	detail, err := m.ForPrediction(context.Background(), uuid.New())
 	if err != nil {
 		t.Fatalf("ForPrediction() error = %v", err)
@@ -341,7 +341,7 @@ func TestForPrediction(t *testing.T) {
 	}
 	empty := New(&mockStore{byPredFn: func(context.Context, uuid.UUID) ([]store.Decision, error) {
 		return []store.Decision{}, nil
-	}}, WithNow(fixedNow()))
+	}}, Config{Now: fixedNow()})
 	if _, err := empty.ForPrediction(context.Background(), uuid.New()); !errs.IsKind(err, errs.KindNotFound) {
 		t.Errorf("no decisions error = %v, want not_found", err)
 	}

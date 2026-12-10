@@ -86,34 +86,15 @@ type instrumentReader interface {
 	InstrumentByTicker(ctx context.Context, ticker string) (store.Instrument, error)
 }
 
-// Option configures a Manager.
-type Option func(*Manager)
-
-// WithMaxIterations sets the tool-loop bound. Non-positive values are ignored.
-func WithMaxIterations(n int) Option {
-	return func(m *Manager) {
-		if n > 0 {
-			m.maxIterations = n
-		}
-	}
-}
-
-// WithMaxUserMessageChars sets the user-message length bound (in runes).
-func WithMaxUserMessageChars(n int) Option {
-	return func(m *Manager) {
-		if n > 0 {
-			m.maxUserMessageChars = n
-		}
-	}
-}
-
-// WithHistoryLimit sets how many recent messages are sent to the LLM.
-func WithHistoryLimit(n int) Option {
-	return func(m *Manager) {
-		if n > 0 {
-			m.historyLimit = n
-		}
-	}
+// Config carries the optional agent manager settings. A zero Config selects
+// the documented defaults.
+type Config struct {
+	// MaxIterations bounds the LLM tool loop (default defaultMaxIterations).
+	// Non-positive values keep the default.
+	MaxIterations int
+	// MaxUserMessageChars bounds the user message length in runes (default
+	// defaultMaxUserMessageChars). Non-positive values keep the default.
+	MaxUserMessageChars int
 }
 
 // Manager runs chat sessions and explanations.
@@ -133,8 +114,9 @@ type Manager struct {
 
 // New returns an agent manager. Collaborators may be nil where a flow does
 // not need them (e.g. gateway/audit in tests); nil prediction/decision
-// readers make Explain fail with an internal error.
-func New(s agentStore, llmClient llmClient, gw toolGateway, audit auditWriter, preds predictionReader, decs decisionReader, newsSrch newsSearcher, instr instrumentReader, opts ...Option) *Manager {
+// readers make Explain fail with an internal error. Zero Config fields keep
+// the defaults.
+func New(s agentStore, llmClient llmClient, gw toolGateway, audit auditWriter, preds predictionReader, decs decisionReader, newsSrch newsSearcher, instr instrumentReader, cfg Config) *Manager {
 	m := &Manager{
 		store:               s,
 		llm:                 llmClient,
@@ -148,8 +130,11 @@ func New(s agentStore, llmClient llmClient, gw toolGateway, audit auditWriter, p
 		maxUserMessageChars: defaultMaxUserMessageChars,
 		historyLimit:        defaultHistoryLimit,
 	}
-	for _, opt := range opts {
-		opt(m)
+	if cfg.MaxIterations > 0 {
+		m.maxIterations = cfg.MaxIterations
+	}
+	if cfg.MaxUserMessageChars > 0 {
+		m.maxUserMessageChars = cfg.MaxUserMessageChars
 	}
 	return m
 }

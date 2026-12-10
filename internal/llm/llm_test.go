@@ -29,7 +29,7 @@ func TestDeepSeekToolCallParse(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewDeepSeek(config.LLMConfig{Provider: "deepseek", APIKey: "test-key"}, WithBaseURL(srv.URL))
+	c := NewDeepSeek(config.LLMConfig{Provider: "deepseek", APIKey: "test-key"}, Config{BaseURL: srv.URL})
 	resp, err := c.Complete(context.Background(), Request{
 		SystemPrompt: "sys",
 		Messages:     []Message{{Role: "user", Content: "hi"}},
@@ -69,7 +69,7 @@ func TestGeminiFunctionCallParse(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := NewGemini(config.LLMConfig{Provider: "gemini", APIKey: "gkey"}, WithGeminiBaseURL(srv.URL))
+	c := NewGemini(config.LLMConfig{Provider: "gemini", APIKey: "gkey"}, Config{BaseURL: srv.URL})
 	resp, err := c.Complete(context.Background(), Request{
 		SystemPrompt: "sys",
 		Messages: []Message{
@@ -108,8 +108,8 @@ func TestErrorStatusSanitized(t *testing.T) {
 	defer srv.Close()
 
 	for name, c := range map[string]Client{
-		"deepseek": NewDeepSeek(config.LLMConfig{Provider: "deepseek"}, WithBaseURL(srv.URL)),
-		"gemini":   NewGemini(config.LLMConfig{Provider: "gemini"}, WithGeminiBaseURL(srv.URL)),
+		"deepseek": NewDeepSeek(config.LLMConfig{Provider: "deepseek"}, Config{BaseURL: srv.URL}),
+		"gemini":   NewGemini(config.LLMConfig{Provider: "gemini"}, Config{BaseURL: srv.URL}),
 	} {
 		_, err := c.Complete(context.Background(), Request{Messages: []Message{{Role: "user", Content: "hi"}}})
 		if err == nil {

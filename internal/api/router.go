@@ -43,15 +43,16 @@ func newRouter(s *Server) http.Handler {
 	r.Get("/healthz", handleHealth)
 	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) { handleReadyz(w, r, s) })
 
-	models := model.New(s.store, s.store, s.ml, model.WithLogger(s.logger))
-	instruments := instrument.New(s.store, instrument.WithBarSource(marketsrc.New()))
+	models := model.New(s.store, s.store, s.ml, model.Config{Logger: s.logger})
+	instruments := instrument.New(s.store, instrument.Config{BarSource: marketsrc.New()})
 	glossaryMgr := glossary.New(s.store)
-	predictions := prediction.New(s.store, models, s.ml, features.New(s.store), prediction.WithTimeout(s.config.ML.PredictTimeout))
+	predictions := prediction.New(s.store, models, s.ml, features.New(s.store), prediction.Config{Timeout: s.config.ML.PredictTimeout})
 	auditLogs := auditlog.New(s.store)
-	decisions := decision.New(s.store,
-		decision.WithMaxAgeDays(s.config.Decision.PredictionMaxAgeDays),
-		decision.WithDefaultMinConfidence(s.config.Decision.DefaultMinConfidence))
-	newsMgr := news.New(s.store, newsfeed.New(s.config.News))
+	decisions := decision.New(s.store, decision.Config{
+		MaxAgeDays:           s.config.Decision.PredictionMaxAgeDays,
+		DefaultMinConfidence: s.config.Decision.DefaultMinConfidence,
+	})
+	newsMgr := news.New(s.store, newsfeed.New(s.config.News), news.Config{})
 
 	// Phase 7 tool gateway: all 11 read-only tools wired from the manager
 	// interfaces above, recorded through the store and audited through the
@@ -66,7 +67,7 @@ func newRouter(s *Server) http.Handler {
 		Glossary:    glossaryMgr,
 		Recorder:    s.store,
 		Audit:       auditLogs,
-	}, gateway.WithTimeout(s.config.Agent.ToolTimeout), gateway.WithMaxBytes(s.config.Agent.ToolResultMaxBytes))
+	}, gateway.Config{Timeout: s.config.Agent.ToolTimeout, MaxBytes: s.config.Agent.ToolResultMaxBytes})
 	if err != nil {
 		s.logger.Error("failed to build tool gateway", "error", err)
 	} else {
@@ -80,8 +81,10 @@ func newRouter(s *Server) http.Handler {
 		toolGW = gw
 	}
 	agentMgr := agent.New(s.store, llm.New(s.config.LLM), toolGW, auditLogs, predictions, decisions, newsMgr, instruments,
-		agent.WithMaxIterations(s.config.LLM.MaxToolIterations),
-		agent.WithMaxUserMessageChars(s.config.Agent.MaxUserMessageChars))
+		agent.Config{
+			MaxIterations:       s.config.LLM.MaxToolIterations,
+			MaxUserMessageChars: s.config.Agent.MaxUserMessageChars,
+		})
 
 	// Phase 9 strict per-user rate limits (SKILL 8.2): POST /predictions and
 	// all /agent/* routes, applied inside the JWT auth group.

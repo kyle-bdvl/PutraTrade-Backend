@@ -43,16 +43,16 @@ type agentHandler struct {
 func newAgentHandler(m agentManager) agentHandler { return agentHandler{agent: m} }
 
 // RegisterAgentRoutes mounts the agent routes on r. A nil manager registers
-// nothing, so the routes stay absent when the agent is unwired. rateLimit,
-// when given, wraps every /agent/* route (strict per-user limit, SKILL 8.2).
-func RegisterAgentRoutes(r chi.Router, m agentManager, rateLimit ...func(http.Handler) http.Handler) {
+// nothing, so the routes stay absent when the agent is unwired. A non-nil
+// rateLimit wraps every /agent/* route (strict per-user limit, SKILL 8.2).
+func RegisterAgentRoutes(r chi.Router, m agentManager, rateLimit func(http.Handler) http.Handler) {
 	if m == nil {
 		return
 	}
 	h := newAgentHandler(m)
 	routes := r
-	if len(rateLimit) > 0 && rateLimit[0] != nil {
-		routes = r.With(rateLimit[0])
+	if rateLimit != nil {
+		routes = r.With(rateLimit)
 	}
 	routes.Post("/agent/sessions", h.CreateSession)
 	routes.Get("/agent/sessions", h.ListSessions)

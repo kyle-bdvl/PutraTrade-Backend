@@ -45,54 +45,19 @@ type noopExecutor struct{}
 
 func (noopExecutor) Execute(context.Context, store.Decision) error { return nil }
 
-// Option configures optional manager collaborators.
-type Option func(*Manager)
-
-// WithRules replaces the default v1 rule set. An empty slice is ignored.
-func WithRules(rules []Rule) Option {
-	return func(m *Manager) {
-		if len(rules) > 0 {
-			m.rules = rules
-		}
-	}
-}
-
-// WithMaxAgeDays sets the prediction freshness bound in calendar days.
-func WithMaxAgeDays(days int) Option {
-	return func(m *Manager) {
-		if days > 0 {
-			m.maxAgeDays = days
-		}
-	}
-}
-
-// WithDefaultMinConfidence sets the fallback confidence threshold used when
-// the model has no threshold of its own.
-func WithDefaultMinConfidence(v float64) Option {
-	return func(m *Manager) {
-		if v > 0 && v <= 1 {
-			m.defaultMinConfidence = v
-		}
-	}
-}
-
-// WithExecutor sets the decision executor. It defaults to a no-op that
-// Evaluate never calls in v1.
-func WithExecutor(e executor) Option {
-	return func(m *Manager) {
-		if e != nil {
-			m.executor = e
-		}
-	}
-}
-
-// WithNow overrides the evaluation clock (tests).
-func WithNow(now func() time.Time) Option {
-	return func(m *Manager) {
-		if now != nil {
-			m.now = now
-		}
-	}
+// Config carries the optional decision manager settings. A zero Config
+// selects the documented defaults.
+type Config struct {
+	// Executor executes a decision. It defaults to a no-op that Evaluate
+	// never calls in v1.
+	Executor executor
+	// MaxAgeDays bounds prediction freshness in calendar days (default 3).
+	MaxAgeDays int
+	// DefaultMinConfidence is the fallback confidence threshold used when
+	// the model has no threshold of its own (default 0.5).
+	DefaultMinConfidence float64
+	// Now overrides the evaluation clock (tests).
+	Now func() time.Time
 }
 
 // Manager evaluates predictions into proposed decisions.
@@ -107,7 +72,8 @@ type Manager struct {
 
 // New returns a new decision manager with the default v1 rules, a no-op
 // executor, a 3-day freshness bound and a 0.5 default confidence threshold.
-func New(s decisionStore, opts ...Option) *Manager {
+// Zero Config fields keep those defaults.
+func New(s decisionStore, cfg Config) *Manager {
 	m := &Manager{
 		store:                s,
 		rules:                DefaultRules(),
@@ -116,8 +82,17 @@ func New(s decisionStore, opts ...Option) *Manager {
 		defaultMinConfidence: 0.5,
 		now:                  time.Now,
 	}
-	for _, opt := range opts {
-		opt(m)
+	if cfg.Executor != nil {
+		m.executor = cfg.Executor
+	}
+	if cfg.MaxAgeDays > 0 {
+		m.maxAgeDays = cfg.MaxAgeDays
+	}
+	if cfg.DefaultMinConfidence > 0 && cfg.DefaultMinConfidence <= 1 {
+		m.defaultMinConfidence = cfg.DefaultMinConfidence
+	}
+	if cfg.Now != nil {
+		m.now = cfg.Now
 	}
 	return m
 }

@@ -150,7 +150,7 @@ func TestSearchCacheHitSkipsProvider(t *testing.T) {
 	p := &mockProvider{fn: func(context.Context, newsfeed.Query) ([]newsfeed.Article, error) {
 		return nil, errors.New("provider must not be called")
 	}}
-	m := New(s, p, WithNow(fixedNow))
+	m := New(s, p, Config{Now: fixedNow})
 
 	got, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL"})
 	if err != nil {
@@ -182,7 +182,7 @@ func TestSearchCacheMissFetchesLinksAndRelists(t *testing.T) {
 			{Source: "provider", URL: "", Title: "no url", PublishedAt: published},
 		}, nil
 	}}
-	m := New(s, p, WithNow(fixedNow))
+	m := New(s, p, Config{Now: fixedNow})
 
 	got, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL", Limit: 5})
 	if err != nil {
@@ -225,7 +225,7 @@ func TestSearchProviderDownWithCacheReturnsCache(t *testing.T) {
 	p := &mockProvider{fn: func(context.Context, newsfeed.Query) ([]newsfeed.Article, error) {
 		return nil, errors.New("provider down")
 	}}
-	m := New(s, p, WithNow(fixedNow))
+	m := New(s, p, Config{Now: fixedNow})
 
 	got, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL"})
 	if err != nil {
@@ -241,7 +241,7 @@ func TestSearchProviderDownEmptyCacheIsUnavailable(t *testing.T) {
 	p := &mockProvider{fn: func(context.Context, newsfeed.Query) ([]newsfeed.Article, error) {
 		return nil, errors.New("provider down")
 	}}
-	m := New(s, p, WithNow(fixedNow))
+	m := New(s, p, Config{Now: fixedNow})
 
 	_, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL"})
 	if !errs.IsKind(err, errs.KindUnavailable) {
@@ -250,7 +250,7 @@ func TestSearchProviderDownEmptyCacheIsUnavailable(t *testing.T) {
 }
 
 func TestSearchNoopProviderReturnsEmpty(t *testing.T) {
-	m := New(&mockStore{}, newsfeed.NoopProvider{}, WithNow(fixedNow))
+	m := New(&mockStore{}, newsfeed.NoopProvider{}, Config{Now: fixedNow})
 
 	got, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL"})
 	if err != nil {
@@ -264,7 +264,7 @@ func TestSearchNoopProviderReturnsEmpty(t *testing.T) {
 func TestSearchClampsLimitTo20(t *testing.T) {
 	s := &mockStore{}
 	p := &mockProvider{}
-	m := New(s, p, WithNow(fixedNow))
+	m := New(s, p, Config{Now: fixedNow})
 
 	if _, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL", Limit: 100}); err != nil {
 		t.Fatalf("Search error = %v, want nil", err)
@@ -278,7 +278,7 @@ func TestSearchClampsLimitTo20(t *testing.T) {
 }
 
 func TestSearchValidation(t *testing.T) {
-	m := New(&mockStore{}, &mockProvider{}, WithNow(fixedNow))
+	m := New(&mockStore{}, &mockProvider{}, Config{Now: fixedNow})
 	tooWideTo := fixedNow()
 	tests := []struct {
 		name string
@@ -305,7 +305,7 @@ func TestSearchInstrumentNotFoundPassthrough(t *testing.T) {
 	s := &mockStore{byTickerFn: func(context.Context, string) (store.Instrument, error) {
 		return store.Instrument{}, errs.NotFound("instrument not found")
 	}}
-	m := New(s, &mockProvider{}, WithNow(fixedNow))
+	m := New(s, &mockProvider{}, Config{Now: fixedNow})
 
 	if _, err := m.Search(context.Background(), SearchInput{Ticker: "9999.KL"}); !errs.IsKind(err, errs.KindNotFound) {
 		t.Errorf("Search error = %v, want NotFound", err)
@@ -315,7 +315,7 @@ func TestSearchInstrumentNotFoundPassthrough(t *testing.T) {
 func TestNewsArticlePassthrough(t *testing.T) {
 	article := cachedArticle(fixedNow())
 	s := &mockStore{articles: []store.NewsArticle{article}}
-	m := New(s, &mockProvider{}, WithNow(fixedNow))
+	m := New(s, &mockProvider{}, Config{Now: fixedNow})
 
 	got, err := m.NewsArticle(context.Background(), article.ID)
 	if err != nil || got.ID != article.ID {

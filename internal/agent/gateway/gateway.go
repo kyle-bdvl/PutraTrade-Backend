@@ -177,36 +177,18 @@ type auditWriter interface {
 	Write(ctx context.Context, in store.ActionLogInput) error
 }
 
-// Option configures a Gateway.
-type Option func(*Gateway)
-
-// WithTimeout sets the per-tool execution timeout. Non-positive values are
-// ignored (the 10s default stands).
-func WithTimeout(timeout time.Duration) Option {
-	return func(g *Gateway) {
-		if timeout > 0 {
-			g.timeout = timeout
-		}
-	}
-}
-
-// WithMaxBytes sets the size cap for marshaled tool results.
-func WithMaxBytes(maxBytes int) Option {
-	return func(g *Gateway) {
-		if maxBytes > 0 {
-			g.maxBytes = maxBytes
-		}
-	}
-}
-
-// WithMaxCallsPerSession sets the per-session tool-call cap (SKILL 7.6).
-// The counter is in-memory and resets on restart (v1).
-func WithMaxCallsPerSession(max int) Option {
-	return func(g *Gateway) {
-		if max > 0 {
-			g.maxCallsPerSession = max
-		}
-	}
+// Config carries the optional gateway settings. A zero Config selects the
+// documented defaults.
+type Config struct {
+	// Timeout bounds per-tool execution (default defaultTimeout).
+	// Non-positive values keep the default.
+	Timeout time.Duration
+	// MaxBytes caps marshaled tool results (default defaultMaxBytes).
+	// Non-positive values keep the default.
+	MaxBytes int
+	// MaxCallsPerSession caps tool calls per session (SKILL 7.6, default
+	// defaultMaxCallsPerSession). Non-positive values keep the default.
+	MaxCallsPerSession int
 }
 
 // Gateway executes registered read-only tools through the SKILL 7.2
@@ -226,8 +208,8 @@ type Gateway struct {
 
 // New builds a Gateway over the given tools. Duplicate or empty tool names
 // are an error. The recorder and audit writer may be nil (recording and
-// auditing are then skipped).
-func New(tools []Tool, recorder toolCallRecorder, audit auditWriter, opts ...Option) (*Gateway, error) {
+// auditing are then skipped). Zero Config fields keep the defaults.
+func New(tools []Tool, recorder toolCallRecorder, audit auditWriter, cfg Config) (*Gateway, error) {
 	g := &Gateway{
 		tools:              make(map[string]Tool, len(tools)),
 		recorder:           recorder,
@@ -250,8 +232,14 @@ func New(tools []Tool, recorder toolCallRecorder, audit auditWriter, opts ...Opt
 		}
 		g.tools[name] = tool
 	}
-	for _, opt := range opts {
-		opt(g)
+	if cfg.Timeout > 0 {
+		g.timeout = cfg.Timeout
+	}
+	if cfg.MaxBytes > 0 {
+		g.maxBytes = cfg.MaxBytes
+	}
+	if cfg.MaxCallsPerSession > 0 {
+		g.maxCallsPerSession = cfg.MaxCallsPerSession
 	}
 	return g, nil
 }

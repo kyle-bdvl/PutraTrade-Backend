@@ -69,14 +69,21 @@ type Client interface {
 	Complete(ctx context.Context, req Request) (Response, error)
 }
 
+// Config carries optional adapter settings. A zero Config selects the
+// documented defaults.
+type Config struct {
+	// BaseURL overrides the provider API base URL (used by tests).
+	BaseURL string
+}
+
 // New selects the adapter by cfg.Provider: "deepseek" -> DeepSeek,
 // "gemini" -> Gemini, anything else (including "noop") -> Noop.
 func New(cfg config.LLMConfig) Client {
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "deepseek":
-		return NewDeepSeek(cfg)
+		return NewDeepSeek(cfg, Config{})
 	case "gemini":
-		return NewGemini(cfg)
+		return NewGemini(cfg, Config{})
 	default:
 		return NewNoop(cfg)
 	}

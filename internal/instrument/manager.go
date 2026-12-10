@@ -28,17 +28,12 @@ type barSource interface {
 	FetchBars(ctx context.Context, ticker string, from time.Time, to time.Time) ([]store.MarketBar, error)
 }
 
-// Option configures optional instrument manager collaborators.
-type Option func(*Manager)
-
-// WithBarSource sets the market-data source used by IngestBars. Without it,
-// IngestBars returns errs.Unavailable and read paths are unaffected.
-func WithBarSource(source barSource) Option {
-	return func(m *Manager) {
-		if source != nil {
-			m.bars = source
-		}
-	}
+// Config carries the optional instrument manager settings. A zero Config
+// selects the documented defaults.
+type Config struct {
+	// BarSource is the market-data source used by IngestBars. Without it,
+	// IngestBars returns errs.Unavailable and read paths are unaffected.
+	BarSource barSource
 }
 
 // Manager resolves instruments and market bars for the API layer.
@@ -48,12 +43,12 @@ type Manager struct {
 }
 
 // New returns a new instrument manager backed by the given store.
-func New(s instrumentStore, opts ...Option) *Manager {
+func New(s instrumentStore, cfg Config) *Manager {
 	m := &Manager{
 		instruments: s,
 	}
-	for _, opt := range opts {
-		opt(m)
+	if cfg.BarSource != nil {
+		m.bars = cfg.BarSource
 	}
 	return m
 }

@@ -221,7 +221,7 @@ func validResponse() mlclient.PredictResponse {
 }
 
 func newTestManager(s *mockStore, p *mockPredictor, b *mockFeatureBuilder) *Manager {
-	return New(s, mockModelResolver{}, p, b)
+	return New(s, mockModelResolver{}, p, b, Config{})
 }
 
 func TestPredictHappyPathRanksShapAndRawTop(t *testing.T) {
@@ -344,7 +344,7 @@ func TestPredictIdempotentSkipsMLCall(t *testing.T) {
 	b := &mockFeatureBuilder{}
 	m := New(s, mockModelResolver{fn: func(context.Context, string) (store.MLModel, []store.ModelFeature, error) {
 		return model, testFeatures(), nil
-	}}, p, b)
+	}}, p, b, Config{})
 
 	detail, err := m.Predict(context.Background(), PredictInput{Ticker: "1155.KL", AsOfDate: existing.AsOfDate})
 	if err != nil {
@@ -411,7 +411,7 @@ func TestPredictConflictFetchesStored(t *testing.T) {
 	}
 	m := New(s, mockModelResolver{fn: func(context.Context, string) (store.MLModel, []store.ModelFeature, error) {
 		return model, testFeatures(), nil
-	}}, &mockPredictor{}, &mockFeatureBuilder{})
+	}}, &mockPredictor{}, &mockFeatureBuilder{}, Config{})
 
 	detail, err := m.Predict(context.Background(), PredictInput{Ticker: "1155.KL", AsOfDate: asOf})
 	if err != nil {

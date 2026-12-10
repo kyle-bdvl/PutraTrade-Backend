@@ -24,37 +24,12 @@ type Client struct {
 	baseURL    string
 }
 
-// Option configures the market data client.
-type Option func(*Client)
-
-// WithHTTPClient overrides the HTTP client (used by tests).
-func WithHTTPClient(client *http.Client) Option {
-	return func(c *Client) {
-		if client != nil {
-			c.httpClient = client
-		}
-	}
-}
-
-// WithBaseURL overrides the provider base URL (used by tests).
-func WithBaseURL(baseURL string) Option {
-	return func(c *Client) {
-		if strings.TrimSpace(baseURL) != "" {
-			c.baseURL = strings.TrimRight(baseURL, "/")
-		}
-	}
-}
-
 // New returns a Yahoo Finance market data client.
-func New(opts ...Option) *Client {
-	c := &Client{
+func New() *Client {
+	return &Client{
 		httpClient: &http.Client{Timeout: 20 * time.Second},
 		baseURL:    defaultBaseURL,
 	}
-	for _, opt := range opts {
-		opt(c)
-	}
-	return c
 }
 
 // FetchBars downloads daily bars for the ticker in the given date range. The

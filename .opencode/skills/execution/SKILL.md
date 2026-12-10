@@ -838,7 +838,7 @@ Bottom-up at startup:
 1. `config.Load(path)`.
 2. `pgxpool.New` → `s := store.New(pool)`. Run `goose` migrations at deploy time, not on every boot.
 3. Adapters: `mlclient.New(cfg.ML)` (dials the existing Python gRPC server), `features.New(s /*market bars reader*/)`, `llm.New(cfg.LLM)` (provider switch), `newsfeed.New(cfg.News)`, optionally `marketsrc.New()`.
-4. Managers (functional options where optional): `auth.New`, `instrument.New`, `model.New(s, mlcat)`, `prediction.New(s, modelMgr, mlcl, featBuilder, prediction.WithTimeout(...))`, `decision.New(s, decision.WithRules(...), decision.WithExecutor(noop))`, `news.New(s, newsProv)`, `auditlog.New(s)`.
+4. Managers (Config structs where optional): `auth.New`, `instrument.New(s, instrument.Config{...})`, `model.New(s, s, mlcat, model.Config{...})`, `prediction.New(s, modelMgr, mlcl, featBuilder, prediction.Config{Timeout: ...})`, `decision.New(s, decision.Config{...})`, `news.New(s, newsProv, news.Config{})`, `auditlog.New(s)`.
 5. Gateway: build tools from manager interfaces → `gateway.New(registry, s /*as toolCallRecorder*/, auditWriter)`.
 6. `agent.New(s, llmClient, gw, auditWriter)`.
 7. `api.New(api.Options{...})` → `newRouter(s)` mounts `putratrade.New(...)` under `/api/v1`.

@@ -39,15 +39,15 @@ func newPredictionHandler(m predictionManager) predictionHandler {
 
 // RegisterPredictionRoutes mounts the prediction routes on r. A nil manager
 // registers nothing, so the routes stay absent when predictions are unwired.
-// createRateLimit, when given, wraps POST /predictions only (strict
-// per-user limit, SKILL 8.2); the GET routes are never limited.
-func RegisterPredictionRoutes(r chi.Router, m predictionManager, createRateLimit ...func(http.Handler) http.Handler) {
+// A non-nil createRateLimit wraps POST /predictions only (strict per-user
+// limit, SKILL 8.2); the GET routes are never limited.
+func RegisterPredictionRoutes(r chi.Router, m predictionManager, createRateLimit func(http.Handler) http.Handler) {
 	if m == nil {
 		return
 	}
 	h := newPredictionHandler(m)
-	if len(createRateLimit) > 0 && createRateLimit[0] != nil {
-		r.With(createRateLimit[0]).Post("/predictions", h.Create)
+	if createRateLimit != nil {
+		r.With(createRateLimit).Post("/predictions", h.Create)
 	} else {
 		r.Post("/predictions", h.Create)
 	}

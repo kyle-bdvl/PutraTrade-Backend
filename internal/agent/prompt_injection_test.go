@@ -116,7 +116,7 @@ func TestExplainMaliciousNewsTitleEvidenceJSONValid(t *testing.T) {
 		PublishedAt: time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC),
 	}}}
 	llmFake := &fakeLLM{responses: []llm.Response{{Text: "explanation body", Provider: "fake", Model: "m1"}}}
-	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, newsFake, &fakeInstruments{})
+	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, newsFake, &fakeInstruments{}, Config{})
 
 	e, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &predID})
 	if err != nil {

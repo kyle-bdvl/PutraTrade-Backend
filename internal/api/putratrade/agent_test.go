@@ -142,7 +142,7 @@ func agentRouter(m agentManager) http.Handler {
 			next.ServeHTTP(w, req.WithContext(WithUser(req.Context(), testAgentUser)))
 		})
 	})
-	RegisterAgentRoutes(r, m)
+	RegisterAgentRoutes(r, m, nil)
 	return r
 }
 

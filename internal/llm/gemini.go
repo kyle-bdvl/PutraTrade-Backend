@@ -23,36 +23,16 @@ type Gemini struct {
 	model      string
 }
 
-// GeminiOption configures a Gemini adapter.
-type GeminiOption func(*Gemini)
-
-// WithGeminiBaseURL overrides the API base URL (tests).
-func WithGeminiBaseURL(baseURL string) GeminiOption {
-	return func(g *Gemini) {
-		if strings.TrimSpace(baseURL) != "" {
-			g.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-		}
-	}
-}
-
-// WithGeminiHTTPClient overrides the HTTP client (tests).
-func WithGeminiHTTPClient(client *http.Client) GeminiOption {
-	return func(g *Gemini) {
-		if client != nil {
-			g.httpClient = client
-		}
-	}
-}
-
-// NewGemini returns a Gemini adapter.
-func NewGemini(cfg config.LLMConfig, opts ...GeminiOption) *Gemini {
+// NewGemini returns a Gemini adapter. A zero opts keeps the default API
+// base URL.
+func NewGemini(cfg config.LLMConfig, opts Config) *Gemini {
 	model := cfg.Model
 	if model == "" {
 		model = defaultGeminiModel
 	}
 	g := &Gemini{cfg: cfg, baseURL: defaultGeminiBaseURL, httpClient: http.DefaultClient, model: model}
-	for _, opt := range opts {
-		opt(g)
+	if base := strings.TrimSpace(opts.BaseURL); base != "" {
+		g.baseURL = strings.TrimRight(base, "/")
 	}
 	return g
 }

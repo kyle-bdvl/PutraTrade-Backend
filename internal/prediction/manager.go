@@ -57,17 +57,12 @@ type featureBuilder interface {
 	Build(ctx context.Context, modelName string, ticker string, asOf time.Time, featureNames []string) ([]mlclient.Feature, error)
 }
 
-// Option configures optional manager collaborators.
-type Option func(*Manager)
-
-// WithTimeout bounds the ML server call. Zero/absent keeps the mlclient's own
-// per-call timeout.
-func WithTimeout(timeout time.Duration) Option {
-	return func(m *Manager) {
-		if timeout > 0 {
-			m.timeout = timeout
-		}
-	}
+// Config carries the optional prediction manager settings. A zero Config
+// selects the documented defaults.
+type Config struct {
+	// Timeout bounds the ML server call. Zero keeps the mlclient's own
+	// per-call timeout.
+	Timeout time.Duration
 }
 
 // Manager creates and reads predictions.
@@ -80,15 +75,15 @@ type Manager struct {
 }
 
 // New returns a new prediction manager.
-func New(s predictionStore, models modelResolver, predict predictor, features featureBuilder, opts ...Option) *Manager {
+func New(s predictionStore, models modelResolver, predict predictor, features featureBuilder, cfg Config) *Manager {
 	m := &Manager{
 		store:    s,
 		models:   models,
 		predict:  predict,
 		features: features,
 	}
-	for _, opt := range opts {
-		opt(m)
+	if cfg.Timeout > 0 {
+		m.timeout = cfg.Timeout
 	}
 	return m
 }

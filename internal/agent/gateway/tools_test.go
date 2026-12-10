@@ -245,7 +245,7 @@ func defaultDeps() Deps {
 
 func mustDefault(t *testing.T, deps Deps) *Gateway {
 	t.Helper()
-	g, err := NewDefault(deps)
+	g, err := NewDefault(deps, Config{})
 	if err != nil {
 		t.Fatalf("NewDefault() error = %v", err)
 	}

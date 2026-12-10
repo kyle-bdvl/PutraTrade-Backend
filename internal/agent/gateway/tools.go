@@ -72,7 +72,7 @@ type Deps struct {
 
 // NewDefault wires all 11 v1 tools from the given manager dependencies, the
 // tool-call recorder and the audit writer.
-func NewDefault(deps Deps, opts ...Option) (*Gateway, error) {
+func NewDefault(deps Deps, cfg Config) (*Gateway, error) {
 	tools := []Tool{}
 	if deps.Instruments != nil {
 		tools = append(tools, newGetInstrumentTool(deps.Instruments))
@@ -101,7 +101,7 @@ func NewDefault(deps Deps, opts ...Option) (*Gateway, error) {
 	if deps.Glossary != nil {
 		tools = append(tools, newExplainTermTool(deps.Glossary, deps.Predictions))
 	}
-	return New(tools, deps.Recorder, deps.Audit, opts...)
+	return New(tools, deps.Recorder, deps.Audit, cfg)
 }
 
 // --- shared helpers ---

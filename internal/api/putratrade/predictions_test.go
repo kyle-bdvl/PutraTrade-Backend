@@ -101,7 +101,7 @@ func sampleDetail() prediction.Detail {
 
 func predictionRouter(m predictionManager) http.Handler {
 	r := chi.NewRouter()
-	RegisterPredictionRoutes(r, m)
+	RegisterPredictionRoutes(r, m, nil)
 	return r
 }
 

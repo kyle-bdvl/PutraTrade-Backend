@@ -70,7 +70,7 @@ func TestIngestBarsUpsertsFetchedBars(t *testing.T) {
 		{TradeDate: time.Date(2026, 11, 20, 9, 0, 0, 0, time.Local), Open: 10, High: 11, Low: 9, Close: 10.5, Source: "yahoo", Adjusted: true},
 		{TradeDate: time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC), Open: 10.5, High: 11, Low: 10, Close: 10.8},
 	}}
-	m := New(s, WithBarSource(src))
+	m := New(s, Config{BarSource: src})
 
 	count, err := m.IngestBars(context.Background(), "1155.kl ", time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC))
 	if err != nil {
@@ -92,7 +92,7 @@ func TestIngestBarsUpsertsFetchedBars(t *testing.T) {
 
 func TestIngestBarsWithoutSourceIsUnavailable(t *testing.T) {
 	s := &fakeInstrumentStore{instrument: store.Instrument{ID: uuid.New(), Ticker: "1155.KL"}}
-	m := New(s)
+	m := New(s, Config{})
 
 	_, err := m.IngestBars(context.Background(), "1155.KL", time.Now().AddDate(0, 0, -1), time.Now())
 	if !errs.IsKind(err, errs.KindUnavailable) {
@@ -105,7 +105,7 @@ func TestIngestBarsAllowsBenchmark(t *testing.T) {
 	src := fakeBarSource{bars: []store.MarketBar{
 		{TradeDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), Close: 1600, Source: "yahoo"},
 	}}
-	m := New(s, WithBarSource(src))
+	m := New(s, Config{BarSource: src})
 
 	count, err := m.IngestBars(context.Background(), "^KLSE", time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC), time.Date(2026, 11, 21, 0, 0, 0, 0, time.UTC))
 	if err != nil {

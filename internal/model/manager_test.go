@@ -140,7 +140,7 @@ func newTestManager(t *testing.T) (*Manager, *fakeModelStore, *fakeCatalog, fake
 		tickers: []string{ticker},
 		info:    map[string]mlclient.ModelInfo{ticker: validInfo(ticker)},
 	}
-	m := New(models, instruments, catalog)
+	m := New(models, instruments, catalog, Config{})
 	return m, models, catalog, instruments
 }
 
@@ -253,7 +253,7 @@ func TestActivateModelRefusesUnavailableModel(t *testing.T) {
 		}},
 		features: map[uuid.UUID][]store.ModelFeature{},
 	}
-	m := New(models, fakeInstrumentReader{}, &fakeCatalog{})
+	m := New(models, fakeInstrumentReader{}, &fakeCatalog{}, Config{})
 
 	_, err := m.ActivateModel(context.Background(), id)
 	if !errs.IsKind(err, errs.KindInvalid) {
@@ -276,7 +276,7 @@ func TestActivateModelPromotesAvailableModel(t *testing.T) {
 		}},
 		features: map[uuid.UUID][]store.ModelFeature{},
 	}
-	m := New(models, fakeInstrumentReader{}, &fakeCatalog{})
+	m := New(models, fakeInstrumentReader{}, &fakeCatalog{}, Config{})
 
 	activated, err := m.ActivateModel(context.Background(), id)
 	if err != nil {
@@ -302,7 +302,7 @@ func TestFeatureSchemaHashIsOrderSensitive(t *testing.T) {
 }
 
 func TestActiveModelForTickerRejectsUnknownInstrument(t *testing.T) {
-	m := New(&fakeModelStore{}, fakeInstrumentReader{}, &fakeCatalog{})
+	m := New(&fakeModelStore{}, fakeInstrumentReader{}, &fakeCatalog{}, Config{})
 	if _, _, err := m.ActiveModelForTicker(context.Background(), "9999.KL"); !errs.IsKind(err, errs.KindNotFound) {
 		t.Fatalf("error = %v, want not found", err)
 	}

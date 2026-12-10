@@ -46,16 +46,11 @@ type newsProvider interface {
 	Fetch(ctx context.Context, q newsfeed.Query) ([]newsfeed.Article, error)
 }
 
-// Option configures optional manager collaborators.
-type Option func(*Manager)
-
-// WithNow overrides the search clock (tests).
-func WithNow(now func() time.Time) Option {
-	return func(m *Manager) {
-		if now != nil {
-			m.now = now
-		}
-	}
+// Config carries the optional news manager settings. A zero Config selects
+// the documented defaults.
+type Config struct {
+	// Now overrides the search clock (tests); default time.Now.
+	Now func() time.Time
 }
 
 // Manager searches and reads news articles.
@@ -66,8 +61,9 @@ type Manager struct {
 }
 
 // New returns a new news manager. A nil provider falls back to the noop
-// provider, so search serves only what is already cached.
-func New(s newsStore, provider newsProvider, opts ...Option) *Manager {
+// provider, so search serves only what is already cached. A zero Config
+// keeps the default clock.
+func New(s newsStore, provider newsProvider, cfg Config) *Manager {
 	if provider == nil {
 		provider = newsfeed.NoopProvider{}
 	}
@@ -76,8 +72,8 @@ func New(s newsStore, provider newsProvider, opts ...Option) *Manager {
 		provider: provider,
 		now:      time.Now,
 	}
-	for _, opt := range opts {
-		opt(m)
+	if cfg.Now != nil {
+		m.now = cfg.Now
 	}
 	return m
 }

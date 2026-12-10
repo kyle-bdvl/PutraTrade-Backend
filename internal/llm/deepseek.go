@@ -22,46 +22,19 @@ type DeepSeek struct {
 	model      string
 }
 
-// DeepSeekOption configures a DeepSeek adapter.
-type DeepSeekOption func(*DeepSeek)
-
-// WithDeepSeekBaseURL overrides the API base URL (tests).
-func WithDeepSeekBaseURL(baseURL string) DeepSeekOption {
-	return func(d *DeepSeek) {
-		if strings.TrimSpace(baseURL) != "" {
-			d.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
-		}
-	}
-}
-
-// WithDeepSeekHTTPClient overrides the HTTP client (tests).
-func WithDeepSeekHTTPClient(client *http.Client) DeepSeekOption {
-	return func(d *DeepSeek) {
-		if client != nil {
-			d.httpClient = client
-		}
-	}
-}
-
-// NewDeepSeek returns a DeepSeek adapter. Options are also usable via the
-// generic WithBaseURL/WithHTTPClient aliases below.
-func NewDeepSeek(cfg config.LLMConfig, opts ...DeepSeekOption) *DeepSeek {
+// NewDeepSeek returns a DeepSeek adapter. A zero opts keeps the default API
+// base URL.
+func NewDeepSeek(cfg config.LLMConfig, opts Config) *DeepSeek {
 	model := cfg.Model
 	if model == "" {
 		model = defaultDeepSeekModel
 	}
 	d := &DeepSeek{cfg: cfg, baseURL: defaultDeepSeekBaseURL, httpClient: http.DefaultClient, model: model}
-	for _, opt := range opts {
-		opt(d)
+	if base := strings.TrimSpace(opts.BaseURL); base != "" {
+		d.baseURL = strings.TrimRight(base, "/")
 	}
 	return d
 }
-
-// WithBaseURL is an alias for WithDeepSeekBaseURL.
-func WithBaseURL(baseURL string) DeepSeekOption { return WithDeepSeekBaseURL(baseURL) }
-
-// WithHTTPClient is an alias for WithDeepSeekHTTPClient.
-func WithHTTPClient(client *http.Client) DeepSeekOption { return WithDeepSeekHTTPClient(client) }
 
 type deepSeekFunction struct {
 	Name      string `json:"name"`

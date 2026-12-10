@@ -42,17 +42,12 @@ type modelCatalog interface {
 	GetModelInfo(ctx context.Context, ticker string) (mlclient.ModelInfo, error)
 }
 
-// Option configures optional manager collaborators.
-type Option func(*Manager)
-
-// WithLogger sets the structured logger used for unknown features and skipped
-// tickers.
-func WithLogger(logger *slog.Logger) Option {
-	return func(m *Manager) {
-		if logger != nil {
-			m.logger = logger
-		}
-	}
+// Config carries the optional model registry settings. A zero Config selects
+// the documented defaults.
+type Config struct {
+	// Logger is the structured logger used for unknown features and skipped
+	// tickers (default slog.Default()).
+	Logger *slog.Logger
 }
 
 // Manager owns the ML model registry.
@@ -64,15 +59,15 @@ type Manager struct {
 }
 
 // New returns a new model registry manager.
-func New(models modelStore, instruments instrumentReader, catalog modelCatalog, opts ...Option) *Manager {
+func New(models modelStore, instruments instrumentReader, catalog modelCatalog, cfg Config) *Manager {
 	m := &Manager{
 		models:      models,
 		instruments: instruments,
 		catalog:     catalog,
 		logger:      slog.Default(),
 	}
-	for _, opt := range opts {
-		opt(m)
+	if cfg.Logger != nil {
+		m.logger = cfg.Logger
 	}
 	return m
 }
