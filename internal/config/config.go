@@ -3,6 +3,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -130,11 +133,20 @@ func Default() Config {
 
 // Load reads the configuration from environment variables.
 func Load(path string) (Config, error) {
+	loadEnv(path)
+
 	c := Default()
 
 	if err := env.Parse(&c); err != nil {
-		return Config{}, err
+		return Config{}, errors.New("invalid environment config")
 	}
+
+	if c.Database.DSN == "" {
+		if dsn := os.Getenv("GOOSE_DBSTRING"); dsn != "" {
+			c.Database.DSN = dsn
+		}
+	}
+
 	return c, c.Validate()
 }
 
@@ -164,4 +176,55 @@ func (c Config) Validate() error {
 	check("ratelimit.agent_burst", c.RateLimit.AgentBurst > 0)
 
 	return errors.Join(invalid...)
+}
+
+// FindProjectRoot locates the repository root containing go.mod starting from the working directory.
+func FindProjectRoot() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "."
+}
+
+func loadEnv(path string) {
+	if path == "" {
+		candidate := filepath.Join(FindProjectRoot(), ".env")
+		if _, err := os.Stat(candidate); err == nil {
+			path = candidate
+		} else {
+			path = ".env"
+		}
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(string(data), "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) == 2 {
+			k := strings.TrimSpace(parts[0])
+			v := strings.TrimSpace(parts[1])
+			v = strings.Trim(v, `"'`)
+			if os.Getenv(k) == "" {
+				_ = os.Setenv(k, v)
+			}
+		}
+	}
 }

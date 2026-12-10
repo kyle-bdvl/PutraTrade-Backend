@@ -59,10 +59,16 @@ gRPC, or LLM-provider text never reaches clients.
 ## Configuration
 
 Configuration is **environment-only** (`internal/config`, via `caarlos0/env`).
-`cmd/main.go` accepts a `-config` flag for compatibility, but `config.Load`
-ignores the path — set the variables below in your shell. Secrets come from
-env only and must never be committed (the compose file uses dev-only
-placeholder defaults).
+`config.Load` reads the repo-root `.env` (git-ignored) and exports its
+`KEY=value` lines into the process environment, then parses them; a `-config`
+flag overrides the file to load, but it must be a **dotenv file** (`KEY=value`
+per line) — a YAML file is silently ignored. Secrets come from env only and
+must never be committed.
+
+Development defaults live in one place: `.env`. `development/compose.yaml`
+(postgres on host `5433`), goose and the Go server all read that file, so
+`POSTGRES_PASSWORD`/`GOOSE_DBSTRING`/`APP_DATABASE_DSN` never drift apart.
+Do not hand the server a YAML config — it will not be read.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -89,24 +95,33 @@ placeholder defaults).
 | `APP_RATE_LIMIT_PREDICTION_PER_MIN` / `..._BURST` | `10` / `5` | strict limit on `POST /predictions` |
 | `APP_RATE_LIMIT_AGENT_PER_MIN` / `..._BURST` | `30` / `10` | strict limit on all `/agent/*` |
 
-Example (PowerShell, local Postgres on 5433):
+Example (PowerShell) — everything is in `.env`, just run it:
 
 ```powershell
-$env:APP_DATABASE_DSN = "postgres://postgres:<password>@localhost:5433/putratrade?sslmode=disable"
-$env:APP_AUTH_JWT_SECRET = "<dev-secret>"
-$env:APP_ML_ADDR = "localhost:50051"
+.\development\dev.sh up       # start Postgres on :5433
+.\development\dev.sh migrate  # apply goose migrations
+.\development\dev.sh run      # go run ./cmd (reads .env)
+curl http://localhost:8080/healthz
 ```
 
 ## Database setup (migrations)
 
 The app does **not** auto-migrate (SKILL 10). Apply goose migrations yourself:
 
-```powershell
-%USERPROFILE%\go\bin\goose.exe -dir db\migrations postgres "postgres://postgres:<password>@localhost:5433/putratrade?sslmode=disable" up
+```bash
+./development/dev.sh migrate   # = goose postgres "$GOOSE_DBSTRING" -dir db/migrations up
 ```
 
+or explicitly:
+
+```powershell
+%USERPROFILE%\go\bin\goose.exe postgres "host=localhost port=5433 user=postgres password=<password> dbname=putratrade sslmode=disable" -dir db\migrations up
+```
+
+(Note the goose argument order: `goose DRIVER DBSTRING [OPTIONS] COMMAND`.)
+
 (Or install goose via `go install github.com/pressly/goose/v3/cmd/goose@latest`
-first. The repo `.env` carries a `GOOSE_DBSTRING` for the same purpose —
+first. The repo `.env` carries the `GOOSE_DBSTRING` for the same purpose —
 fill in your password there locally; never commit secrets.)
 
 ## Build & run
@@ -114,10 +129,15 @@ fill in your password there locally; never commit secrets.)
 The binary entrypoint is the `main` package directly in `cmd/` (`cmd/main.go`):
 
 ```bash
-go run ./cmd            # or: go build -o putratrade ./cmd && ./putratrade
+./development/dev.sh up        # start Postgres (:5433) and wait until healthy
+./development/dev.sh migrate   # goose up against that Postgres
+./development/dev.sh run       # go run ./cmd — loads the repo-root .env
 curl http://localhost:8080/healthz
 curl http://localhost:8080/readyz
 ```
+
+`go run ./cmd` on its own works too (it auto-loads the repo-root `.env`), as
+long as Postgres is already up.
 
 ## Verify gates
 
@@ -172,19 +192,25 @@ curl -s -X POST localhost:8080/api/v1/agent/sessions/<session-id>/messages \
 ## Docker / compose
 
 ```bash
-docker build -t putratrade .          # multi-stage, distroless-free alpine runtime
-docker compose up -d postgres         # or: docker compose up --build
+./development/dev.sh up      # postgres:16-alpine on host :5433, waits for health
+./development/dev.sh down
+docker build -t putratrade . # multi-stage image, if you want to run the API in it
 ```
 
-`docker-compose.yml` runs Postgres 16 (`postgres:16-alpine`, host port 5433
-by default, `pg_isready` healthcheck) and the API (`build: .`, port 8080,
-depends on healthy Postgres, config via the `APP_*` env names above). The ML
-server is a **commented-out placeholder** — its image lives in another repo;
-point `APP_ML_ADDR` at an external server (e.g. `host.docker.internal:50051`).
-Run goose migrations against the compose Postgres before using the API.
+`development/compose.yaml` runs **only** Postgres 16 (`postgres:16-alpine`,
+host port 5433 by default, `pg_isready` healthcheck); the API runs on the host
+via `./development/dev.sh run`. The script passes the repo-root `.env` to
+compose with `--env-file`, so `POSTGRES_PASSWORD`/`POSTGRES_PORT` are the same
+values goose and the Go server use — there is one config file, not two.
 
-> Docker was not available in the environment where this was written, so the
-> Dockerfile/compose are validated by inspection only, not by a live build.
+Postgres only applies `POSTGRES_PASSWORD` the **first** time it initialises an
+empty data volume. After that the volume keeps whatever password it was
+created with, so changing `.env` alone will not change it: either keep the
+value in sync, or wipe the volume once with
+`docker compose -f development/compose.yaml down -v` (destroys local data).
+
+The old root `docker-compose.yml` (postgres + api + ML placeholder) has been
+deleted; run compose only through `development/dev.sh`.
 
 ## Limits, load notes, and known `[OPEN]` defaults
 
