@@ -30,7 +30,7 @@ type Client struct {
 func New(cfg config.MLConfig) (*Client, error) {
 	addr := cfg.Addr
 	if addr == "" {
-		addr = "ml-server:50051"
+		addr = "127.0.0.1:50051"
 	}
 
 	opts := []grpc.DialOption{}

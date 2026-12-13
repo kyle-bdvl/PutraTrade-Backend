@@ -6,7 +6,7 @@
 # when it runs on the host).
 #
 # Migrations are NOT auto-applied by the app (SKILL 10). Run them yourself:
-#   goose -dir db/migrations postgres "postgres://postgres:<password>@localhost:5433/putratrade?sslmode=disable" up
+#  goose -dir db/migrations postgres "postgres://postgres:<password>@localhost:5433/putratrade?sslmode=disable" up
 # (compose maps Postgres to host port 5433 by default; see POSTGRES_PORT.)
 
 
