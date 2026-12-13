@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -69,5 +70,20 @@ func TestConstructorCodesAndStatuses(t *testing.T) {
 		if got := tc.err.Kind.StatusCode(); got != tc.status {
 			t.Errorf("%s: status = %d, want %d", tc.code, got, tc.status)
 		}
+	}
+}
+
+func TestSourceCapturesConstructorCallSite(t *testing.T) {
+	err := Invalid("bad input")
+	if got := err.Source(); !strings.Contains(got, "internal/errs/errs_test.go:") {
+		t.Fatalf("Source() = %q, want a source containing %q", got, "internal/errs/errs_test.go:")
+	}
+	literal := &Error{Kind: KindInvalid, Code: "INVALID_REQUEST", Message: "bad input"}
+	if got := literal.Source(); got != "" {
+		t.Fatalf("struct-literal Source() = %q, want \"\"", got)
+	}
+	var nilErr *Error
+	if got := nilErr.Source(); got != "" {
+		t.Fatalf("nil Source() = %q, want \"\"", got)
 	}
 }

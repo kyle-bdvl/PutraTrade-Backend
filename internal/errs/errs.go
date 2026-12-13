@@ -11,6 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 type Kind int
@@ -59,6 +62,8 @@ type Error struct {
 	Code    string // public, stable, used by clients and metrics
 	Message string // safe to show the client
 	Cause   error  // technical detail, logs only
+
+	source string // creation site ("path:line"), logs only
 }
 
 func (e *Error) Error() string {
@@ -73,8 +78,30 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Cause }
 
+// Source returns the creation site ("path:line") of the error, for logs
+// only. It is "" for errors not created via a constructor (e.g. struct
+// literals) and for a nil receiver.
+func (e *Error) Source() string {
+	if e == nil {
+		return ""
+	}
+	return e.source
+}
+
 func newError(k Kind, code, msg string) *Error {
-	return &Error{Kind: k, Code: code, Message: msg}
+	e := &Error{Kind: k, Code: code, Message: msg}
+	// Skip 2: 0 = newError, 1 = the public constructor (Invalid, NotFound,
+	// ...), 2 = the constructor's call site, i.e. where the error was created.
+	if _, file, line, ok := runtime.Caller(2); ok {
+		p := filepath.ToSlash(file)
+		if i := strings.Index(p, "/internal/"); i >= 0 {
+			p = p[i+1:]
+		} else {
+			p = filepath.Base(file)
+		}
+		e.source = fmt.Sprintf("%s:%d", p, line)
+	}
+	return e
 }
 
 func Internal(msg string) *Error     { return newError(KindInternal, "INTERNAL_ERROR", msg) }

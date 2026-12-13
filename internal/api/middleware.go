@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"putra-trade/internal/api/response"
@@ -70,6 +71,17 @@ func Logging(logger *slog.Logger) func(http.Handler) http.Handler {
 				}
 				if ww.err != nil {
 					attrs = append(attrs, "error", ww.err)
+					if e, ok := errs.Classified(ww.err); ok {
+						attrs = append(attrs, "error_code", e.Code)
+						if s := e.Source(); s != "" {
+							attrs = append(attrs, "error_source", s)
+						}
+					}
+				}
+				if rc := chi.RouteContext(r.Context()); rc != nil {
+					if pattern := rc.RoutePattern(); pattern != "" {
+						attrs = append(attrs, "route", pattern)
+					}
 				}
 				logger.Log(r.Context(), level, "http.request.failed", attrs...)
 				return

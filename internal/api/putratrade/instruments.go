@@ -1,6 +1,7 @@
 package putratrade
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -74,13 +75,13 @@ func (h instrumentHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h instrumentHandler) ByTicker(w http.ResponseWriter, r *http.Request) {
 	ticker, err := request.Ticker(r, "ticker")
 	if err != nil {
-		response.Error(w, err)
+		response.Error(w, fmt.Errorf("parse ticker path parameter: %w", err))
 		return
 	}
 
 	instrument, err := h.instruments.InstrumentByTicker(r.Context(), ticker)
 	if err != nil {
-		response.Error(w, err)
+		response.Error(w, fmt.Errorf("get instrument by ticker: %w", err))
 		return
 	}
 
