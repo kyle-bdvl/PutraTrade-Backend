@@ -252,14 +252,16 @@ func TestEvaluateActorAndNotFound(t *testing.T) {
 		t.Errorf("audit actor = %+v", s.created)
 	}
 
-	if _, err := m.Evaluate(context.Background(), uuid.Nil, nil); !errs.IsKind(err, errs.KindInvalid) {
+	_, err = m.Evaluate(context.Background(), uuid.Nil, nil)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("nil prediction id error = %v, want invalid", err)
 	}
 
 	missing := New(&mockStore{predictionFn: func(context.Context, uuid.UUID) (store.Prediction, error) {
 		return store.Prediction{}, errs.NotFound("prediction not found")
 	}}, Config{Now: fixedNow()})
-	if _, err := missing.Evaluate(context.Background(), uuid.New(), nil); !errs.IsKind(err, errs.KindNotFound) {
+	_, err = missing.Evaluate(context.Background(), uuid.New(), nil)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindNotFound {
 		t.Errorf("missing prediction error = %v, want not found", err)
 	}
 }
@@ -288,7 +290,8 @@ func TestDecisionAndDecisions(t *testing.T) {
 	if detail.Ticker != "1155.KL" || detail.Decision.Action != "OPEN" {
 		t.Errorf("decision detail = %+v", detail)
 	}
-	if _, err := m.Decision(ctx, uuid.Nil); !errs.IsKind(err, errs.KindInvalid) {
+	_, err = m.Decision(ctx, uuid.Nil)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("nil decision id error = %v, want invalid", err)
 	}
 
@@ -305,13 +308,16 @@ func TestDecisionAndDecisions(t *testing.T) {
 		t.Errorf("list filter = %+v, want resolved instrument", s.lastList)
 	}
 
-	if _, _, err := m.Decisions(ctx, ListInput{Ticker: "^KLSE"}); !errs.IsKind(err, errs.KindInvalid) {
+	_, _, err = m.Decisions(ctx, ListInput{Ticker: "^KLSE"})
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("benchmark ticker error = %v, want invalid", err)
 	}
-	if _, _, err := m.Decisions(ctx, ListInput{From: &to, To: &from}); !errs.IsKind(err, errs.KindInvalid) {
+	_, _, err = m.Decisions(ctx, ListInput{From: &to, To: &from})
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("reversed range error = %v, want invalid", err)
 	}
-	if _, _, err := m.Decisions(ctx, ListInput{Limit: -1}); !errs.IsKind(err, errs.KindInvalid) {
+	_, _, err = m.Decisions(ctx, ListInput{Limit: -1})
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("negative limit error = %v, want invalid", err)
 	}
 }
@@ -336,13 +342,15 @@ func TestForPrediction(t *testing.T) {
 	if detail.Decision.ID != latest.ID || detail.Ticker != "1155.KL" {
 		t.Errorf("detail = %+v, want latest first", detail)
 	}
-	if _, err := m.ForPrediction(context.Background(), uuid.Nil); !errs.IsKind(err, errs.KindInvalid) {
+	_, err = m.ForPrediction(context.Background(), uuid.Nil)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("nil prediction id error = %v, want invalid", err)
 	}
 	empty := New(&mockStore{byPredFn: func(context.Context, uuid.UUID) ([]store.Decision, error) {
 		return []store.Decision{}, nil
 	}}, Config{Now: fixedNow()})
-	if _, err := empty.ForPrediction(context.Background(), uuid.New()); !errs.IsKind(err, errs.KindNotFound) {
+	_, err = empty.ForPrediction(context.Background(), uuid.New())
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindNotFound {
 		t.Errorf("no decisions error = %v, want not_found", err)
 	}
 }

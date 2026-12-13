@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -26,6 +27,24 @@ import (
 
 // tickerPattern matches tradable Bursa tickers, e.g. '1155.KL'.
 var tickerPattern = regexp.MustCompile(`^[0-9A-Z]{1,8}\.KL$`)
+
+// Error vars for the agent manager. Used only in this file; add detail by
+// wrapping (see SKILL error-handling).
+var (
+	errInvalidUserID         = errs.Invalid("user_id must be a valid UUID")
+	errInvalidSessionID      = errs.Invalid("session_id must be a valid UUID")
+	errInvalidID             = errs.Invalid("id must be a valid UUID")
+	errTitleTooLong          = errs.Invalid("title must not exceed 200 characters")
+	errInvalidTicker         = errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+	errMessageRequired       = errs.Invalid("message content is required")
+	errMessageTooLong        = errs.Invalid("message content is too long")
+	errExplainTargetRequired = errs.Invalid("exactly one of prediction_id or decision_id is required")
+	errExplainTargetInvalid  = errs.Invalid("prediction_id and decision_id must be valid UUIDs")
+	errNotFound              = errs.NotFound("agent chat session not found")
+	errExplanationNotFound   = errs.NotFound("agent explanation not found")
+	errUnavailable           = errs.Unavailable("agent llm unavailable")
+	errInternal              = errs.Internal("agent: internal error")
+)
 
 const (
 	defaultMaxIterations       = 6
@@ -153,43 +172,51 @@ type CreateSessionInput struct {
 // must be a valid Bursa ticker and resolve to a stored instrument.
 func (m *Manager) CreateSession(ctx context.Context, userID uuid.UUID, in CreateSessionInput) (store.ChatSession, error) {
 	if userID == uuid.Nil {
-		return store.ChatSession{}, errs.Invalid("user_id must be a valid UUID")
+		return store.ChatSession{}, fmt.Errorf("create session: %w", errInvalidUserID)
 	}
 	title := strings.TrimSpace(in.Title)
 	if len([]rune(title)) > 200 {
-		return store.ChatSession{}, errs.Invalid("title must not exceed 200 characters")
+		return store.ChatSession{}, fmt.Errorf("create session: %w", errTitleTooLong)
 	}
 	var instrumentID *uuid.UUID
 	if in.Ticker != nil && strings.TrimSpace(*in.Ticker) != "" {
 		ticker := strings.ToUpper(strings.TrimSpace(*in.Ticker))
 		if !tickerPattern.MatchString(ticker) {
-			return store.ChatSession{}, errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+			return store.ChatSession{}, fmt.Errorf("create session: %w", errInvalidTicker)
 		}
 		if m.instruments == nil {
-			return store.ChatSession{}, errs.Internal("instrument resolver is not configured")
+			return store.ChatSession{}, fmt.Errorf("create session: instrument resolver is not configured: %w", errInternal)
 		}
 		inst, err := m.instruments.InstrumentByTicker(ctx, ticker)
 		if err != nil {
-			return store.ChatSession{}, err
+			return store.ChatSession{}, fmt.Errorf("create session: resolve ticker %s: %w", ticker, err)
 		}
 		instrumentID = &inst.ID
 	}
-	return m.store.CreateChatSession(ctx, store.CreateChatSessionInput{
+	sess, err := m.store.CreateChatSession(ctx, store.CreateChatSessionInput{
 		UserID:       userID,
 		Title:        title,
 		InstrumentID: instrumentID,
 	})
+	if err != nil {
+		return store.ChatSession{}, fmt.Errorf("create session: %w", err)
+	}
+	return sess, nil
 }
 
 // ListSessions returns the user's sessions, most recently updated first.
 func (m *Manager) ListSessions(ctx context.Context, userID uuid.UUID, limit int) ([]store.ChatSession, error) {
 	if userID == uuid.Nil {
-		return nil, errs.Invalid("user_id must be a valid UUID")
+		return nil, fmt.Errorf("list sessions: %w", errInvalidUserID)
 	}
 	if limit <= 0 {
 		limit = defaultSessionListLimit
 	}
-	return m.store.ChatSessions(ctx, userID, int32(limit))
+	sessions, err := m.store.ChatSessions(ctx, userID, int32(limit))
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	return sessions, nil
 }
 
 // Session returns one owned session. Another user's session is reported as
@@ -203,7 +230,10 @@ func (m *Manager) DeleteSession(ctx context.Context, userID, sessionID uuid.UUID
 	if _, err := m.ownedSession(ctx, userID, sessionID); err != nil {
 		return err
 	}
-	return m.store.DeleteChatSession(ctx, sessionID)
+	if err := m.store.DeleteChatSession(ctx, sessionID); err != nil {
+		return fmt.Errorf("delete chat session %s: %w", sessionID, err)
+	}
+	return nil
 }
 
 // Messages returns an owned session's messages in seq order.
@@ -211,22 +241,29 @@ func (m *Manager) Messages(ctx context.Context, userID, sessionID uuid.UUID) ([]
 	if _, err := m.ownedSession(ctx, userID, sessionID); err != nil {
 		return nil, err
 	}
-	return m.store.ChatMessages(ctx, sessionID)
+	msgs, err := m.store.ChatMessages(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("list chat messages for session %s: %w", sessionID, err)
+	}
+	return msgs, nil
 }
 
 func (m *Manager) ownedSession(ctx context.Context, userID, sessionID uuid.UUID) (store.ChatSession, error) {
 	if userID == uuid.Nil {
-		return store.ChatSession{}, errs.Invalid("user_id must be a valid UUID")
+		return store.ChatSession{}, fmt.Errorf("get chat session: %w", errInvalidUserID)
 	}
 	if sessionID == uuid.Nil {
-		return store.ChatSession{}, errs.Invalid("session_id must be a valid UUID")
+		return store.ChatSession{}, fmt.Errorf("get chat session: %w", errInvalidSessionID)
 	}
 	s, err := m.store.ChatSession(ctx, sessionID)
 	if err != nil {
-		return store.ChatSession{}, err
+		if errors.Is(err, store.ErrNotFound) {
+			return store.ChatSession{}, fmt.Errorf("get chat session %s: %w: %w", sessionID, errNotFound, err)
+		}
+		return store.ChatSession{}, fmt.Errorf("get chat session %s: %w", sessionID, err)
 	}
 	if s.UserID != userID {
-		return store.ChatSession{}, errs.NotFound("chat session not found")
+		return store.ChatSession{}, errNotFound
 	}
 	return s, nil
 }
@@ -262,13 +299,13 @@ func (m *Manager) SendMessage(ctx context.Context, sessionID, userID uuid.UUID, 
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return SendResult{}, errs.Invalid("message content is required")
+		return SendResult{}, fmt.Errorf("send message: %w", errMessageRequired)
 	}
 	if len([]rune(text)) > m.maxUserMessageChars {
-		return SendResult{}, errs.Invalid("message content must not exceed %d characters", m.maxUserMessageChars)
+		return SendResult{}, fmt.Errorf("send message: message content must not exceed %d characters: %w", m.maxUserMessageChars, errMessageTooLong)
 	}
 	if m.llm == nil {
-		return SendResult{}, errs.Unavailable("llm not configured")
+		return SendResult{}, fmt.Errorf("send message: llm not configured: %w", errUnavailable)
 	}
 
 	if _, err := m.persistMessage(ctx, store.CreateChatMessageInput{
@@ -279,7 +316,7 @@ func (m *Manager) SendMessage(ctx context.Context, sessionID, userID uuid.UUID, 
 
 	historyRows, err := m.store.ChatMessages(ctx, sessionID)
 	if err != nil {
-		return SendResult{}, err
+		return SendResult{}, fmt.Errorf("send message: list history for session %s: %w", sessionID, err)
 	}
 	if len(historyRows) > m.historyLimit {
 		historyRows = historyRows[len(historyRows)-m.historyLimit:]
@@ -398,21 +435,21 @@ type ExplainInput struct {
 // in the same store transaction).
 func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput) (store.Explanation, error) {
 	if userID == uuid.Nil {
-		return store.Explanation{}, errs.Invalid("user_id must be a valid UUID")
+		return store.Explanation{}, fmt.Errorf("explain: %w", errInvalidUserID)
 	}
 	hasPred := in.PredictionID != nil && *in.PredictionID != uuid.Nil
 	hasDec := in.DecisionID != nil && *in.DecisionID != uuid.Nil
 	if hasPred == hasDec {
-		return store.Explanation{}, errs.Invalid("exactly one of prediction_id or decision_id is required")
+		return store.Explanation{}, fmt.Errorf("explain: %w", errExplainTargetRequired)
 	}
 	if (in.PredictionID != nil && *in.PredictionID == uuid.Nil) || (in.DecisionID != nil && *in.DecisionID == uuid.Nil) {
-		return store.Explanation{}, errs.Invalid("prediction_id and decision_id must be valid UUIDs")
+		return store.Explanation{}, fmt.Errorf("explain: %w", errExplainTargetInvalid)
 	}
 	if m.llm == nil {
-		return store.Explanation{}, errs.Unavailable("llm not configured")
+		return store.Explanation{}, fmt.Errorf("explain: llm not configured: %w", errUnavailable)
 	}
 	if m.predictions == nil {
-		return store.Explanation{}, errs.Internal("prediction reader is not configured")
+		return store.Explanation{}, fmt.Errorf("explain: prediction reader is not configured: %w", errInternal)
 	}
 
 	var predictionID uuid.UUID
@@ -421,11 +458,11 @@ func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput
 
 	if hasDec {
 		if m.decisions == nil {
-			return store.Explanation{}, errs.Internal("decision reader is not configured")
+			return store.Explanation{}, fmt.Errorf("explain: decision reader is not configured: %w", errInternal)
 		}
 		d, err := m.decisions.Decision(ctx, *in.DecisionID)
 		if err != nil {
-			return store.Explanation{}, err
+			return store.Explanation{}, fmt.Errorf("explain: get decision %s: %w", *in.DecisionID, err)
 		}
 		decDetail = &d
 		predictionID = d.Decision.PredictionID
@@ -444,7 +481,7 @@ func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput
 
 	detail, err := m.predictions.Prediction(ctx, predictionID)
 	if err != nil {
-		return store.Explanation{}, err
+		return store.Explanation{}, fmt.Errorf("explain: get prediction %s: %w", predictionID, err)
 	}
 	pred := detail.Prediction
 	if pred.ID != uuid.Nil {
@@ -456,7 +493,7 @@ func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput
 	evidence := buildExplainEvidence(detail, decDetail, articles)
 	evidenceJSON, err := json.Marshal(evidence)
 	if err != nil {
-		return store.Explanation{}, errs.Internal("failed to encode evidence")
+		return store.Explanation{}, fmt.Errorf("explain: failed to encode evidence: %w: %w", errInternal, err)
 	}
 
 	wrapped := gateway.Result{Evidence: evidence}.MessageContent()
@@ -481,7 +518,7 @@ func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput
 	predictionPtr := predictionID
 
 	actorID := userID
-	return m.store.CreateExplanation(ctx, store.CreateExplanationInput{
+	explanation, err := m.store.CreateExplanation(ctx, store.CreateExplanationInput{
 		UserID:        userID,
 		PredictionID:  &predictionPtr,
 		DecisionID:    decisionID,
@@ -508,23 +545,30 @@ func (m *Manager) Explain(ctx context.Context, userID uuid.UUID, in ExplainInput
 			},
 		},
 	})
+	if err != nil {
+		return store.Explanation{}, fmt.Errorf("explain: create explanation: %w", err)
+	}
+	return explanation, nil
 }
 
 // Explanation returns one owned explanation. Another user's explanation is
 // reported as not found.
 func (m *Manager) Explanation(ctx context.Context, userID, id uuid.UUID) (store.Explanation, error) {
 	if userID == uuid.Nil {
-		return store.Explanation{}, errs.Invalid("user_id must be a valid UUID")
+		return store.Explanation{}, fmt.Errorf("get explanation: %w", errInvalidUserID)
 	}
 	if id == uuid.Nil {
-		return store.Explanation{}, errs.Invalid("id must be a valid UUID")
+		return store.Explanation{}, fmt.Errorf("get explanation: %w", errInvalidID)
 	}
 	e, err := m.store.Explanation(ctx, id)
 	if err != nil {
-		return store.Explanation{}, err
+		if errors.Is(err, store.ErrNotFound) {
+			return store.Explanation{}, fmt.Errorf("get explanation %s: %w: %w", id, errExplanationNotFound, err)
+		}
+		return store.Explanation{}, fmt.Errorf("get explanation %s: %w", id, err)
 	}
 	if e.UserID != userID {
-		return store.Explanation{}, errs.NotFound("explanation not found")
+		return store.Explanation{}, errExplanationNotFound
 	}
 	return e, nil
 }
@@ -534,10 +578,14 @@ func (m *Manager) Explanation(ctx context.Context, userID, id uuid.UUID) (store.
 func (m *Manager) persistMessage(ctx context.Context, in store.CreateChatMessageInput) (store.ChatMessage, error) {
 	seq, err := m.store.NextMessageSeq(ctx, in.SessionID)
 	if err != nil {
-		return store.ChatMessage{}, err
+		return store.ChatMessage{}, fmt.Errorf("persist chat message: next seq for session %s: %w", in.SessionID, err)
 	}
 	in.Seq = seq
-	return m.store.CreateChatMessage(ctx, in)
+	msg, err := m.store.CreateChatMessage(ctx, in)
+	if err != nil {
+		return store.ChatMessage{}, fmt.Errorf("persist chat message for session %s: %w", in.SessionID, err)
+	}
+	return msg, nil
 }
 
 func (m *Manager) toolSpecs() []llm.ToolSpec {
@@ -797,11 +845,15 @@ func toAssistantRow(resp llm.Response) []store.ToolCallRecord {
 	return out
 }
 
+// mapLLMError sanitizes LLM failures: only an already-classified
+// unavailable error passes through; everything else becomes the generic
+// unavailable var so raw provider text never reaches clients or logs via
+// this error's string.
 func mapLLMError(err error) error {
-	if errs.IsKind(err, errs.KindUnavailable) {
+	if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindUnavailable {
 		return err
 	}
-	return errs.Unavailable("llm unavailable")
+	return errUnavailable
 }
 
 func stringPtr(s string) *string { v := s; return &v }

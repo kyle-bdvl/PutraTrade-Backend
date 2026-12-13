@@ -8,7 +8,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/news"
@@ -66,13 +65,13 @@ type newsListResponse struct {
 func (h newsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	article, err := h.news.NewsArticle(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -83,18 +82,18 @@ func (h newsHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h newsHandler) ByTicker(w http.ResponseWriter, r *http.Request) {
 	ticker, err := request.Ticker(r, "ticker")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	fromPtr, err := optionalQueryDate(r, "from")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	toPtr, err := optionalQueryDate(r, "to")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -113,7 +112,7 @@ func (h newsHandler) ByTicker(w http.ResponseWriter, r *http.Request) {
 		Limit:  request.QueryInt(r, "limit", 10),
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 

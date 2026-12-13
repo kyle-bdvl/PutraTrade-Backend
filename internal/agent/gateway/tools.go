@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -139,7 +140,7 @@ func decodeArgs(args json.RawMessage, v any) error {
 		trimmed = "{}"
 	}
 	if err := jsonv2.Unmarshal([]byte(trimmed), v, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return errs.Invalid("invalid tool arguments")
+		return fmt.Errorf("%w: %w", errs.Invalid("invalid tool arguments"), err)
 	}
 	return nil
 }
@@ -158,11 +159,11 @@ func validateTicker(raw string) (string, error) {
 func parseUUIDArg(raw, field string) (uuid.UUID, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return uuid.Nil, errs.Invalid("%s is required", field)
+		return uuid.Nil, errs.Invalid(fmt.Sprintf("%s is required", field))
 	}
 	id, err := uuid.Parse(raw)
 	if err != nil || id == uuid.Nil {
-		return uuid.Nil, errs.Invalid("%s must be a valid UUID", field)
+		return uuid.Nil, errs.Invalid(fmt.Sprintf("%s must be a valid UUID", field))
 	}
 	return id, nil
 }
@@ -927,7 +928,7 @@ func (t explainTermTool) Execute(ctx context.Context, _ CallContext, args json.R
 		if terr == nil {
 			data["term"] = glossaryTermMap(term)
 			refs = append(refs, EvidenceRef{Type: "glossary_term", ID: term.Key})
-		} else if !errs.IsKind(terr, errs.KindNotFound) {
+		} else if classified, ok := errs.Classified(terr); !ok || classified.Kind != errs.KindNotFound {
 			return Result{}, terr
 		}
 	}

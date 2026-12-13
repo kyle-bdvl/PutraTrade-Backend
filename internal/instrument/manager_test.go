@@ -95,7 +95,7 @@ func TestIngestBarsWithoutSourceIsUnavailable(t *testing.T) {
 	m := New(s, Config{})
 
 	_, err := m.IngestBars(context.Background(), "1155.KL", time.Now().AddDate(0, 0, -1), time.Now())
-	if !errs.IsKind(err, errs.KindUnavailable) {
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindUnavailable {
 		t.Fatalf("error = %v, want unavailable", err)
 	}
 }

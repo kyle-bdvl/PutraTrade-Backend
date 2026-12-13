@@ -19,6 +19,11 @@ var _ predictor = (*mlclient.Client)(nil)
 var _ featureBuilder = (*features.Builder)(nil)
 var _ modelResolver = (*model.Manager)(nil)
 
+func hasKind(err error, kind errs.Kind) bool {
+	classified, ok := errs.Classified(err)
+	return ok && classified.Kind == kind
+}
+
 // mockStore is a scripted predictionStore with fn fields.
 type mockStore struct {
 	createFn     func(ctx context.Context, in store.CreatePredictionInput) (store.Prediction, error)
@@ -313,7 +318,7 @@ func TestPredictRejectsInvalidResponses(t *testing.T) {
 			m := newTestManager(s, p, &mockFeatureBuilder{})
 
 			_, err := m.Predict(context.Background(), PredictInput{Ticker: "1155.KL", AsOfDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)})
-			if !errs.IsKind(err, errs.KindInternal) {
+			if !hasKind(err, errs.KindInternal) {
 				t.Fatalf("error = %v, want internal", err)
 			}
 			if len(s.createdInputs) != 0 {
@@ -365,13 +370,13 @@ func TestPredictValidatesInput(t *testing.T) {
 	m := newTestManager(&mockStore{}, &mockPredictor{}, &mockFeatureBuilder{})
 	ctx := context.Background()
 
-	if _, err := m.Predict(ctx, PredictInput{Ticker: "^KLSE"}); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.Predict(ctx, PredictInput{Ticker: "^KLSE"}); !hasKind(err, errs.KindInvalid) {
 		t.Errorf("benchmark ticker error = %v, want invalid", err)
 	}
-	if _, err := m.Predict(ctx, PredictInput{Ticker: "1155.KL", AsOfDate: time.Now().AddDate(0, 0, 1)}); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.Predict(ctx, PredictInput{Ticker: "1155.KL", AsOfDate: time.Now().AddDate(0, 0, 1)}); !hasKind(err, errs.KindInvalid) {
 		t.Errorf("future as-of error = %v, want invalid", err)
 	}
-	if _, err := m.Predict(ctx, PredictInput{Ticker: "1155"}); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.Predict(ctx, PredictInput{Ticker: "1155"}); !hasKind(err, errs.KindInvalid) {
 		t.Errorf("malformed ticker error = %v, want invalid", err)
 	}
 }
@@ -384,7 +389,7 @@ func TestPredictPropagatesUnavailableWithoutPersisting(t *testing.T) {
 	m := newTestManager(s, p, &mockFeatureBuilder{})
 
 	_, err := m.Predict(context.Background(), PredictInput{Ticker: "1155.KL", AsOfDate: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)})
-	if !errs.IsKind(err, errs.KindUnavailable) {
+	if !hasKind(err, errs.KindUnavailable) {
 		t.Fatalf("error = %v, want unavailable", err)
 	}
 	if len(s.createdInputs) != 0 {
@@ -444,12 +449,12 @@ func TestShapTopNAndPredictionNotFound(t *testing.T) {
 	if len(rows) != 1 || rows[0].FeatureKey != "price_to_sma20" {
 		t.Errorf("top-1 shap = %+v", rows)
 	}
-	if _, err := m.Shap(context.Background(), predID, -1); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.Shap(context.Background(), predID, -1); !hasKind(err, errs.KindInvalid) {
 		t.Errorf("negative top_n error = %v, want invalid", err)
 	}
 
 	missing := newTestManager(&mockStore{}, &mockPredictor{}, &mockFeatureBuilder{})
-	if _, err := missing.Shap(context.Background(), uuid.New(), 0); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := missing.Shap(context.Background(), uuid.New(), 0); !hasKind(err, errs.KindNotFound) {
 		t.Errorf("missing prediction shap error = %v, want not found", err)
 	}
 }

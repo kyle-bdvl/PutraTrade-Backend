@@ -6,6 +6,7 @@ package news
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -15,6 +16,17 @@ import (
 	"putra-trade/internal/errs"
 	"putra-trade/internal/newsfeed"
 	"putra-trade/internal/store"
+)
+
+var (
+	errInvalidID      = errs.Invalid("id must be a valid UUID")
+	errTickerRequired = errs.Invalid("ticker is required")
+	errInvalidTicker  = errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+	errInvalidRange   = errs.Invalid("to must not be before from")
+	errInvalidWindow  = errs.Invalid("news window must not exceed 90 days")
+	errInvalidLimit   = errs.Invalid("limit must not be negative")
+	errNotFound       = errs.NotFound("news article not found")
+	errUnavailable    = errs.Unavailable("news provider unavailable")
 )
 
 // tickerPattern matches tradable Bursa tickers, e.g. '1155.KL'. The ^KLSE
@@ -93,7 +105,7 @@ type SearchInput struct {
 // is returned without calling the provider. On a cache miss the provider is
 // fetched under match_method "provider_tag" and the stored window is
 // re-listed. A provider failure with a non-empty cache returns the cache; a
-// provider failure with an empty cache is errs.Unavailable (the noop
+// provider failure with an empty cache is Unavailable (the noop
 // provider never fails and yields an empty result).
 func (m *Manager) Search(ctx context.Context, in SearchInput) ([]store.NewsArticle, error) {
 	ticker, from, to, limit, err := m.validateSearch(in)
@@ -103,7 +115,10 @@ func (m *Manager) Search(ctx context.Context, in SearchInput) ([]store.NewsArtic
 
 	instrument, err := m.store.InstrumentByTicker(ctx, ticker)
 	if err != nil {
-		return nil, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return nil, fmt.Errorf("find instrument %s: %w: %w", ticker, errNotFound, err)
+		}
+		return nil, fmt.Errorf("find instrument %s: %w", ticker, err)
 	}
 
 	filter := store.ListNewsFilter{
@@ -114,7 +129,7 @@ func (m *Manager) Search(ctx context.Context, in SearchInput) ([]store.NewsArtic
 	}
 	cached, _, err := m.store.NewsArticles(ctx, filter)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list news articles for %s: %w", ticker, err)
 	}
 	if len(cached) > 0 {
 		return cached, nil
@@ -130,7 +145,7 @@ func (m *Manager) Search(ctx context.Context, in SearchInput) ([]store.NewsArtic
 		if len(cached) > 0 {
 			return cached, nil
 		}
-		return nil, errs.Unavailable("news provider unavailable")
+		return nil, fmt.Errorf("fetch news for %s: %w: %w", ticker, errUnavailable, err)
 	}
 
 	for _, a := range articles {
@@ -157,7 +172,7 @@ func (m *Manager) Search(ctx context.Context, in SearchInput) ([]store.NewsArtic
 
 	fresh, _, err := m.store.NewsArticles(ctx, filter)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list news articles for %s: %w", ticker, err)
 	}
 	if fresh == nil {
 		fresh = []store.NewsArticle{}
@@ -168,9 +183,16 @@ func (m *Manager) Search(ctx context.Context, in SearchInput) ([]store.NewsArtic
 // NewsArticle returns one article by id.
 func (m *Manager) NewsArticle(ctx context.Context, id uuid.UUID) (store.NewsArticle, error) {
 	if id == uuid.Nil {
-		return store.NewsArticle{}, errs.Invalid("id must be a valid UUID")
+		return store.NewsArticle{}, errInvalidID
 	}
-	return m.store.NewsArticle(ctx, id)
+	article, err := m.store.NewsArticle(ctx, id)
+	if err != nil {
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return store.NewsArticle{}, fmt.Errorf("get news article %s: %w: %w", id, errNotFound, err)
+		}
+		return store.NewsArticle{}, fmt.Errorf("get news article %s: %w", id, err)
+	}
+	return article, nil
 }
 
 // validateSearch normalizes the ticker, applies the window/limit defaults
@@ -178,10 +200,10 @@ func (m *Manager) NewsArticle(ctx context.Context, id uuid.UUID) (store.NewsArti
 func (m *Manager) validateSearch(in SearchInput) (ticker string, from time.Time, to time.Time, limit int, err error) {
 	ticker = normalizeTicker(in.Ticker)
 	if ticker == "" {
-		return "", time.Time{}, time.Time{}, 0, errs.Invalid("ticker is required")
+		return "", time.Time{}, time.Time{}, 0, errTickerRequired
 	}
 	if !tickerPattern.MatchString(ticker) {
-		return "", time.Time{}, time.Time{}, 0, errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+		return "", time.Time{}, time.Time{}, 0, errInvalidTicker
 	}
 
 	to = in.To
@@ -193,14 +215,14 @@ func (m *Manager) validateSearch(in SearchInput) (ticker string, from time.Time,
 		from = to.AddDate(0, 0, -30)
 	}
 	if to.Before(from) {
-		return "", time.Time{}, time.Time{}, 0, errs.Invalid("to must not be before from")
+		return "", time.Time{}, time.Time{}, 0, errInvalidRange
 	}
 	if to.Sub(from) > maxWindowDays*24*time.Hour {
-		return "", time.Time{}, time.Time{}, 0, errs.Invalid("news window must not exceed 90 days")
+		return "", time.Time{}, time.Time{}, 0, errInvalidWindow
 	}
 
 	if in.Limit < 0 {
-		return "", time.Time{}, time.Time{}, 0, errs.Invalid("limit must not be negative")
+		return "", time.Time{}, time.Time{}, 0, errInvalidLimit
 	}
 	limit = in.Limit
 	if limit == 0 {

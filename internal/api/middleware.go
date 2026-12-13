@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"putra-trade/internal/api/response"
+	"putra-trade/internal/errs"
 )
 
 // contextKey is the context key type used for request-scoped values such as
@@ -45,13 +47,33 @@ func CorrelationIDFrom(ctx context.Context) uuid.UUID {
 }
 
 // Logging returns chi-compatible middleware that structured-logs each
-// request with correlation ID, method, path, status and latency.
+// request with correlation ID, method, path, status and latency. Failed
+// requests (status >= 400) are logged once here, at the boundary, with the
+// original error recorded by response.Error: warn below 500, error from 500.
 func Logging(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			ww := statusRecorder{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(&ww, r)
+			if ww.status >= 400 {
+				level := slog.LevelWarn
+				if ww.status >= 500 {
+					level = slog.LevelError
+				}
+				attrs := []any{
+					"correlation_id", CorrelationIDFrom(r.Context()),
+					"method", r.Method,
+					"path", r.URL.Path,
+					"status", ww.status,
+					"latency", time.Since(start).String(),
+				}
+				if ww.err != nil {
+					attrs = append(attrs, "error", ww.err)
+				}
+				logger.Log(r.Context(), level, "http.request.failed", attrs...)
+				return
+			}
 			logger.InfoContext(
 				r.Context(),
 				"http_request",
@@ -65,15 +87,24 @@ func Logging(logger *slog.Logger) func(http.Handler) http.Handler {
 	}
 }
 
-// statusRecorder captures the response status for logging.
+// statusRecorder captures the response status and the error handed to it by
+// response.Error, so the logging middleware can log the failure once.
+// Any other middleware that wraps the writer inside Logging must forward
+// RecordError to this recorder.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	err    error
 }
 
 func (s *statusRecorder) WriteHeader(status int) {
 	s.status = status
 	s.ResponseWriter.WriteHeader(status)
+}
+
+// RecordError stores the original error for the boundary log line.
+func (s *statusRecorder) RecordError(err error) {
+	s.err = err
 }
 
 // Recovery returns chi-compatible middleware that recovers from panics and
@@ -83,7 +114,10 @@ func Recovery() func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			defer func() {
 				if rec := recover(); rec != nil {
-					response.Error(w, http.StatusInternalServerError, "internal", "internal server error")
+					// The panic value stays in the wrapped cause (logs
+					// only); the client sees the generic classified
+					// message via response.Error.
+					response.Error(w, fmt.Errorf("%w: panic %v", errs.Internal("internal server error"), rec))
 				}
 			}()
 			next.ServeHTTP(w, r)

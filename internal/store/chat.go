@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -209,7 +210,7 @@ func (s *Store) CreateChatMessage(ctx context.Context, in CreateChatMessageInput
 		return ChatMessage{}, errs.Invalid("session_id must be a valid UUID")
 	}
 	if _, ok := validChatRoles[in.Role]; !ok {
-		return ChatMessage{}, errs.Invalid("invalid chat message role %q", in.Role)
+		return ChatMessage{}, errs.Invalid(fmt.Sprintf("invalid chat message role %q", in.Role))
 	}
 	var out database.ChatMessage
 	err := s.ExecTx(ctx, func(q *database.Queries) error {
@@ -240,7 +241,7 @@ func (s *Store) CreateChatMessage(ctx context.Context, in CreateChatMessageInput
 		return nil
 	})
 	if err != nil {
-		return ChatMessage{}, s.MapError(err)
+		return ChatMessage{}, err
 	}
 	return chatMessageRecord(out), nil
 }

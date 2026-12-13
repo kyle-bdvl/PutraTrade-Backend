@@ -5,6 +5,7 @@ package marketsrc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -53,27 +54,30 @@ func (c *Client) FetchBars(ctx context.Context, ticker string, from time.Time, t
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, errs.Internal("failed to build market data request")
+		return nil, fmt.Errorf("%w: %w", errs.Internal("failed to build market data request"), err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "PutraTrade/1.0")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return nil, errs.Unavailable("market data provider is unavailable")
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("%w: %w", errs.Timeout("market data provider request timed out"), err)
+		}
+		return nil, fmt.Errorf("%w: %w", errs.Unavailable("market data provider is unavailable"), err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, errs.NotFound("market data symbol %s was not found", ticker)
+		return nil, errs.NotFound(fmt.Sprintf("market data symbol %s was not found", ticker))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, errs.Unavailable("market data provider returned status %d", resp.StatusCode)
+		return nil, errs.Unavailable(fmt.Sprintf("market data provider returned status %d", resp.StatusCode))
 	}
 
 	var payload chartResponse
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, errs.Unavailable("market data provider returned an invalid response")
+		return nil, fmt.Errorf("%w: %w", errs.Unavailable("market data provider returned an invalid response"), err)
 	}
 	return payload.bars(ticker)
 }
@@ -107,12 +111,12 @@ type chartResponse struct {
 func (p chartResponse) bars(ticker string) ([]store.MarketBar, error) {
 	if p.Chart.Error != nil && p.Chart.Error.Code != "" {
 		if strings.EqualFold(p.Chart.Error.Code, "Not Found") {
-			return nil, errs.NotFound("market data symbol %s was not found", ticker)
+			return nil, errs.NotFound(fmt.Sprintf("market data symbol %s was not found", ticker))
 		}
 		return nil, errs.Unavailable("market data provider rejected the request")
 	}
 	if len(p.Chart.Result) == 0 {
-		return nil, errs.NotFound("market data symbol %s was not found", ticker)
+		return nil, errs.NotFound(fmt.Sprintf("market data symbol %s was not found", ticker))
 	}
 
 	result := p.Chart.Result[0]

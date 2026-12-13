@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"math"
 	"net"
 	"net/http"
@@ -11,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/putratrade"
+	"putra-trade/internal/api/response"
 	"putra-trade/internal/errs"
 )
 
@@ -69,7 +68,7 @@ func NewRateLimiter(ratePerMin, burst int) *RateLimiter {
 }
 
 // Middleware returns chi-compatible middleware that answers 429 (error
-// envelope code "too_many_requests", plus a Retry-After header) once the
+// envelope code "RATE_LIMITED", plus a Retry-After header) once the
 // caller's bucket is empty. The key is the authenticated user ID stored in
 // the context by the JWT auth middleware when present, otherwise the client
 // IP from RemoteAddr. Apply it inside the auth group so the user is known.
@@ -80,7 +79,7 @@ func (l *RateLimiter) Middleware(next http.Handler) http.Handler {
 			if retryAfter > 0 {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
 			}
-			failure.Respond(w, fmt.Errorf("%w: %s", errs.ErrTooManyRequests, "rate limit exceeded"))
+			response.Error(w, errs.RateLimited("rate limit exceeded"))
 			return
 		}
 		next.ServeHTTP(w, r)

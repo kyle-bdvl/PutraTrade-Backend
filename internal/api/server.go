@@ -8,11 +8,16 @@ import (
 	"net/http"
 	"putra-trade/internal/agent/gateway"
 	"putra-trade/internal/config"
+	"putra-trade/internal/errs"
 	"putra-trade/internal/mlclient"
 	"putra-trade/internal/store"
 	"strings"
 	"time"
 )
+
+// errServerOptions is returned when New is called without store, config or
+// logger. It is logged once by main via the error returned from run.
+var errServerOptions = errs.Internal("api server: options must not be nil")
 
 type Options struct {
 	Store  *store.Store
@@ -33,12 +38,12 @@ type Server struct {
 
 func New(opts Options) (*Server, error) {
 	if opts.Store == nil || opts.Config == nil || opts.Logger == nil {
-		return nil, errors.New("Api serfvfer options must not be nil")
+		return nil, errServerOptions
 	}
 
 	ml, err := mlclient.New(opts.Config.ML)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create ml client: %w", err)
 	}
 
 	s := &Server{

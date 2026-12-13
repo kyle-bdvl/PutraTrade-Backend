@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -161,7 +162,7 @@ func (s *Store) CreateDecision(ctx context.Context, in CreateDecisionInput) (Dec
 		return nil
 	})
 	if err != nil {
-		return Decision{}, s.MapError(err)
+		return Decision{}, err
 	}
 	return decisionRecord(out), nil
 }
@@ -245,14 +246,14 @@ func (s *Store) DecisionsByPrediction(ctx context.Context, predictionID uuid.UUI
 // does not call it in v1 (decisions stay "proposed").
 func (s *Store) UpdateDecisionStatus(ctx context.Context, id uuid.UUID, status string) error {
 	if _, ok := validDecisionStatuses[status]; !ok {
-		return errs.Invalid("invalid decision status %q", status)
+		return errs.Invalid(fmt.Sprintf("invalid decision status %q", status))
 	}
 	n, err := s.queries.UpdateDecisionStatus(ctx, database.UpdateDecisionStatusParams{Status: status, ID: id})
 	if err != nil {
 		return s.MapError(err)
 	}
 	if n == 0 {
-		return errs.NotFound("decision not found")
+		return fmt.Errorf("decision not found: %w", ErrNotFound)
 	}
 	return nil
 }

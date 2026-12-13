@@ -118,7 +118,7 @@ func TestErrorStatusSanitized(t *testing.T) {
 		if strings.Contains(err.Error(), sentinel) {
 			t.Fatalf("%s: error leaked provider body: %v", name, err)
 		}
-		if !errs.IsKind(err, errs.KindUnavailable) {
+		if classified, ok := errs.Classified(err); !ok || classified.Kind != errs.KindUnavailable {
 			t.Fatalf("%s: kind = %v want unavailable", name, err)
 		}
 	}
@@ -126,7 +126,7 @@ func TestErrorStatusSanitized(t *testing.T) {
 
 func TestNoopUnavailable(t *testing.T) {
 	_, err := NewNoop(config.LLMConfig{}).Complete(context.Background(), Request{})
-	if !errs.IsKind(err, errs.KindUnavailable) {
+	if classified, ok := errs.Classified(err); !ok || classified.Kind != errs.KindUnavailable {
 		t.Fatalf("kind = %v want unavailable", err)
 	}
 	if !strings.Contains(err.Error(), "llm not configured") {

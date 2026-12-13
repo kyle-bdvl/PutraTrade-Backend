@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/errs"
@@ -62,7 +61,7 @@ type modelListResponse struct {
 func (h modelHandler) List(w http.ResponseWriter, r *http.Request) {
 	models, err := h.models.ListModels(r.Context())
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -73,13 +72,13 @@ func (h modelHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h modelHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	model, features, err := h.models.Model(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -90,7 +89,7 @@ func (h modelHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h modelHandler) Sync(w http.ResponseWriter, r *http.Request) {
 	models, err := h.models.SyncFromMLServer(r.Context())
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -101,13 +100,13 @@ func (h modelHandler) Sync(w http.ResponseWriter, r *http.Request) {
 func (h modelHandler) Activate(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	model, err := h.models.ActivateModel(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -118,13 +117,13 @@ func (h modelHandler) Activate(w http.ResponseWriter, r *http.Request) {
 func (h modelHandler) ActiveForTicker(w http.ResponseWriter, r *http.Request) {
 	ticker, err := request.Ticker(r, "ticker")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	model, features, err := h.models.ActiveModelForTicker(r.Context(), ticker)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -138,16 +137,16 @@ func AdminOnly(users authManager) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userID := UserFrom(r.Context())
 			if userID == uuid.Nil {
-				failure.Respond(w, errs.Unauthorized("authentication required"))
+				response.Error(w, errs.Unauthorized("authentication required"))
 				return
 			}
 			user, err := users.Me(r.Context(), userID)
 			if err != nil {
-				failure.Respond(w, err)
+				response.Error(w, err)
 				return
 			}
 			if user.Role != "admin" {
-				failure.Respond(w, errs.Forbidden("admin role required"))
+				response.Error(w, errs.Forbidden("admin role required"))
 				return
 			}
 			next.ServeHTTP(w, r)

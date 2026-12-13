@@ -23,7 +23,7 @@ func TestClassLabelString(t *testing.T) {
 	for _, tt := range tests {
 		got, err := classLabelString(tt.label)
 		if tt.wantErr {
-			if err == nil || !errs.IsKind(err, errs.KindInternal) {
+			if classified, ok := errs.Classified(err); err == nil || !ok || classified.Kind != errs.KindInternal {
 				t.Errorf("classLabelString(%v) error = %v, want internal error", tt.label, err)
 			}
 			continue
@@ -70,7 +70,7 @@ func TestModelInfoFromProtoRejectsUnspecifiedClass(t *testing.T) {
 		Ticker:      "1155.KL",
 		ClassLabels: []pb.ClassLabel{pb.ClassLabel_CLASS_LABEL_UNSPECIFIED},
 	})
-	if !errs.IsKind(err, errs.KindInternal) {
+	if classified, ok := errs.Classified(err); !ok || classified.Kind != errs.KindInternal {
 		t.Fatalf("error = %v, want internal", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestPredictResponseFromProtoRejectsUnknownClass(t *testing.T) {
 		Ticker:     "1155.KL",
 		Prediction: pb.ClassLabel_CLASS_LABEL_UNSPECIFIED,
 	})
-	if !errs.IsKind(err, errs.KindInternal) {
+	if classified, ok := errs.Classified(err); !ok || classified.Kind != errs.KindInternal {
 		t.Fatalf("error = %v, want internal", err)
 	}
 }

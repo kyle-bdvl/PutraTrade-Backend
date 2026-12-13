@@ -1,10 +1,10 @@
-// Package errs provides the kind-classified error types used across the
+// Package errs provides the classified error type used across the
 // PutraTrade backend.
 //
-// Every error that crosses a layer boundary (store -> manager -> handler) is
-// normalized into an *Error carrying a Kind. Handlers translate the Kind into
-// an HTTP status; nothing downstream ever reads raw driver, gRPC or provider
-// error strings.
+// Errors are classified where their meaning is known (store, adapter or
+// manager), wrapped with %w as they bubble up, and only logged once at the
+// boundary that ends the operation (HTTP middleware, worker loop or main).
+// Clients see only Code and Message; Cause is for logs only.
 package errs
 
 import (
@@ -13,131 +13,86 @@ import (
 	"net/http"
 )
 
-// Kind classifies an error for HTTP responses and logging.
-type Kind string
+type Kind int
 
 const (
-	KindInvalid      Kind = "invalid"
-	KindNotFound     Kind = "not_found"
-	KindConflict     Kind = "conflict"
-	KindUnavailable  Kind = "unavailable"
-	KindInternal     Kind = "internal"
-	KindUnauthorized Kind = "unauthorized"
-	KindForbidden    Kind = "forbidden"
-	// KindTooManyRequests is returned when a per-user rate limit is exceeded.
-	KindTooManyRequests Kind = "too_many_requests"
+	KindInternal     Kind = iota // 500
+	KindInvalid                  // 400
+	KindUnauthorized             // 401
+	KindForbidden                // 403
+	KindNotFound                 // 404
+	KindConflict                 // 409
+	KindRateLimited              // 429
+	KindUpstream                 // 502
+	KindUnavailable              // 503
+	KindTimeout                  // 504
 )
 
-// StatusCode returns the HTTP status code associated with a Kind.
+// StatusCode returns the HTTP status associated with a Kind.
 func (k Kind) StatusCode() int {
 	switch k {
 	case KindInvalid:
 		return http.StatusBadRequest
-	case KindNotFound:
-		return http.StatusNotFound
-	case KindConflict:
-		return http.StatusConflict
 	case KindUnauthorized:
 		return http.StatusUnauthorized
 	case KindForbidden:
 		return http.StatusForbidden
-	case KindTooManyRequests:
+	case KindNotFound:
+		return http.StatusNotFound
+	case KindConflict:
+		return http.StatusConflict
+	case KindRateLimited:
 		return http.StatusTooManyRequests
+	case KindUpstream:
+		return http.StatusBadGateway
 	case KindUnavailable:
 		return http.StatusServiceUnavailable
-	case KindInternal:
-		return http.StatusInternalServerError
-	default:
+	case KindTimeout:
+		return http.StatusGatewayTimeout
+	default: // KindInternal and unknown kinds
 		return http.StatusInternalServerError
 	}
 }
 
-// String returns the machine-readable kind name.
-func (k Kind) String() string {
-	return string(k)
-}
-
-// Error is a classified error. Kind drives the HTTP mapping; Message is safe
-// to return to API clients.
 type Error struct {
-	Kind    Kind
-	Message string
+	Kind    Kind   // picks the HTTP status
+	Code    string // public, stable, used by clients and metrics
+	Message string // safe to show the client
+	Cause   error  // technical detail, logs only
 }
 
-// New returns a new classified Error with the given kind and message.
-func New(kind Kind, message string) *Error {
-	return &Error{Kind: kind, Message: message}
-}
-
-// Error implements the error interface.
 func (e *Error) Error() string {
 	if e == nil {
 		return ""
 	}
-	return e.Message
-}
-
-// IsKind reports whether err is (or wraps) an error of the given kind.
-func IsKind(err error, kind Kind) bool {
-	var apiErr *Error
-	if errors.As(err, &apiErr) {
-		return apiErr.Kind == kind
+	if e.Cause == nil {
+		return e.Message
 	}
-	return false
+	return fmt.Sprintf("%s: %v", e.Message, e.Cause)
 }
 
-// KindOf returns the Kind of err when it is a classified error.
-func KindOf(err error) (Kind, bool) {
-	var apiErr *Error
-	if errors.As(err, &apiErr) {
-		return apiErr.Kind, true
+func (e *Error) Unwrap() error { return e.Cause }
+
+func newError(k Kind, code, msg string) *Error {
+	return &Error{Kind: k, Code: code, Message: msg}
+}
+
+func Internal(msg string) *Error     { return newError(KindInternal, "INTERNAL_ERROR", msg) }
+func Invalid(msg string) *Error      { return newError(KindInvalid, "INVALID_REQUEST", msg) }
+func Unauthorized(msg string) *Error { return newError(KindUnauthorized, "UNAUTHORIZED", msg) }
+func Forbidden(msg string) *Error    { return newError(KindForbidden, "FORBIDDEN", msg) }
+func NotFound(msg string) *Error     { return newError(KindNotFound, "NOT_FOUND", msg) }
+func Conflict(msg string) *Error     { return newError(KindConflict, "CONFLICT", msg) }
+func RateLimited(msg string) *Error  { return newError(KindRateLimited, "RATE_LIMITED", msg) }
+func Upstream(msg string) *Error     { return newError(KindUpstream, "UPSTREAM_ERROR", msg) }
+func Unavailable(msg string) *Error  { return newError(KindUnavailable, "UNAVAILABLE", msg) }
+func Timeout(msg string) *Error      { return newError(KindTimeout, "TIMEOUT", msg) }
+
+// Classified finds the first *Error in the chain.
+func Classified(err error) (*Error, bool) {
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e == nil || e.Kind < KindInternal || e.Kind > KindTimeout || e.Code == "" {
+		return nil, false
 	}
-	return KindInternal, false
-}
-
-// Sentinels for the error kinds used across the backend.
-var (
-	ErrInvalid      = New(KindInvalid, "invalid request")
-	ErrNotFound     = New(KindNotFound, "not found")
-	ErrConflict     = New(KindConflict, "conflict")
-	ErrUnavailable  = New(KindUnavailable, "unavailable")
-	ErrInternal     = New(KindInternal, "internal")
-	ErrUnauthorized = New(KindUnauthorized, "unauthorized")
-	ErrForbidden    = New(KindForbidden, "forbidden")
-	// ErrTooManyRequests is the sentinel for KindTooManyRequests.
-	ErrTooManyRequests = New(KindTooManyRequests, "too many requests")
-)
-
-// Constructors returning errors of the common kinds.
-func Invalid(format string, args ...any) error {
-	return New(KindInvalid, fmt.Sprintf(format, args...))
-}
-
-func NotFound(format string, args ...any) error {
-	return New(KindNotFound, fmt.Sprintf(format, args...))
-}
-
-func Conflict(format string, args ...any) error {
-	return New(KindConflict, fmt.Sprintf(format, args...))
-}
-
-func Unavailable(format string, args ...any) error {
-	return New(KindUnavailable, fmt.Sprintf(format, args...))
-}
-
-func Internal(format string, args ...any) error {
-	return New(KindInternal, fmt.Sprintf(format, args...))
-}
-
-func Unauthorized(format string, args ...any) error {
-	return New(KindUnauthorized, fmt.Sprintf(format, args...))
-}
-
-func Forbidden(format string, args ...any) error {
-	return New(KindForbidden, fmt.Sprintf(format, args...))
-}
-
-// TooManyRequests returns a rate-limit error of KindTooManyRequests (HTTP 429).
-func TooManyRequests(format string, args ...any) error {
-	return New(KindTooManyRequests, fmt.Sprintf(format, args...))
+	return e, true
 }

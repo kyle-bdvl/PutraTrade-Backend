@@ -16,6 +16,11 @@ var _ modelStore = (*store.Store)(nil)
 var _ instrumentReader = (*store.Store)(nil)
 var _ modelCatalog = (*mlclient.Client)(nil)
 
+func hasKind(err error, kind errs.Kind) bool {
+	classified, ok := errs.Classified(err)
+	return ok && classified.Kind == kind
+}
+
 // fakeModelStore records model upserts and serves a configurable registry.
 type fakeModelStore struct {
 	models     []store.MLModel
@@ -222,7 +227,7 @@ func TestSyncFromMLServerValidatesBeforePersisting(t *testing.T) {
 			catalog.info["1155.KL"] = info
 
 			_, err := m.SyncFromMLServer(context.Background())
-			if !errs.IsKind(err, errs.KindInternal) {
+			if !hasKind(err, errs.KindInternal) {
 				t.Fatalf("error = %v, want internal", err)
 			}
 			if len(models.upserted) != 0 {
@@ -236,7 +241,7 @@ func TestSyncFromMLServerPropagatesCatalogErrors(t *testing.T) {
 	m, _, catalog, _ := newTestManager(t)
 	catalog.listErr = errs.Unavailable("ml server down")
 
-	if _, err := m.SyncFromMLServer(context.Background()); !errs.IsKind(err, errs.KindUnavailable) {
+	if _, err := m.SyncFromMLServer(context.Background()); !hasKind(err, errs.KindUnavailable) {
 		t.Fatalf("error = %v, want unavailable", err)
 	}
 }
@@ -256,7 +261,7 @@ func TestActivateModelRefusesUnavailableModel(t *testing.T) {
 	m := New(models, fakeInstrumentReader{}, &fakeCatalog{}, Config{})
 
 	_, err := m.ActivateModel(context.Background(), id)
-	if !errs.IsKind(err, errs.KindInvalid) {
+	if !hasKind(err, errs.KindInvalid) {
 		t.Fatalf("error = %v, want invalid", err)
 	}
 	if len(models.statuses) != 0 {
@@ -303,7 +308,7 @@ func TestFeatureSchemaHashIsOrderSensitive(t *testing.T) {
 
 func TestActiveModelForTickerRejectsUnknownInstrument(t *testing.T) {
 	m := New(&fakeModelStore{}, fakeInstrumentReader{}, &fakeCatalog{}, Config{})
-	if _, _, err := m.ActiveModelForTicker(context.Background(), "9999.KL"); !errs.IsKind(err, errs.KindNotFound) {
+	if _, _, err := m.ActiveModelForTicker(context.Background(), "9999.KL"); !hasKind(err, errs.KindNotFound) {
 		t.Fatalf("error = %v, want not found", err)
 	}
 }
@@ -314,7 +319,12 @@ func TestSyncFromMLServerWrapsStoreErrors(t *testing.T) {
 	models.upsertErr = want
 
 	_, err := m.SyncFromMLServer(context.Background())
+	// The fake returns this exact instance, so errors.Is matches by identity
+	// as long as the manager preserves the chain with %w.
 	if !errors.Is(err, want) {
 		t.Fatalf("error = %v, want %v", err, want)
+	}
+	if !hasKind(err, errs.KindConflict) {
+		t.Fatalf("error = %v, want conflict kind", err)
 	}
 }

@@ -6,6 +6,8 @@ package auditlog
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -14,6 +16,29 @@ import (
 	"putra-trade/internal/errs"
 	"putra-trade/internal/store"
 )
+
+var (
+	errEntityIDInvalid    = errs.Invalid("entity_id must be a valid UUID")
+	errInvalidRange       = errs.Invalid("to must not be before from")
+	errInvalidCursor      = errs.Invalid("invalid cursor")
+	errInvalidLimit       = errs.Invalid("limit must not be negative")
+	errInvalidID          = errs.Invalid("id must be a valid UUID")
+	errEventTypeRequired  = errs.Invalid("event_type is required")
+	errEntityTypeRequired = errs.Invalid("entity_type is required")
+	errSummaryRequired    = errs.Invalid("summary is required")
+	errActorTypeInvalid   = errs.Invalid("actor_type must be one of system, user, agent")
+	errNotFound           = errs.NotFound("auditlog entry not found")
+)
+
+// isNotFound reports whether err is the store's not-found error or any other
+// classified not-found error in the chain.
+func isNotFound(err error) bool {
+	if errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	c, ok := errs.Classified(err)
+	return ok && c.Kind == errs.KindNotFound
+}
 
 // auditlogStore is the consumer-side persistence interface used by the
 // manager. It is implemented by *store.Store.
@@ -50,22 +75,22 @@ func (m *Manager) List(ctx context.Context, in ListInput) ([]store.ActionLog, *s
 	entityType := strings.TrimSpace(in.EntityType)
 	eventType := strings.TrimSpace(in.EventType)
 	if in.EntityID != nil && *in.EntityID == uuid.Nil {
-		return nil, nil, errs.Invalid("entity_id must be a valid UUID")
+		return nil, nil, fmt.Errorf("list audit logs: %w", errEntityIDInvalid)
 	}
 	if in.From != nil && in.To != nil && in.To.Before(*in.From) {
-		return nil, nil, errs.Invalid("to must not be before from")
+		return nil, nil, fmt.Errorf("list audit logs: %w", errInvalidRange)
 	}
 	if in.Cursor != nil && (in.Cursor.At.IsZero() || in.Cursor.ID == uuid.Nil) {
-		return nil, nil, errs.Invalid("invalid cursor")
+		return nil, nil, fmt.Errorf("list audit logs: %w", errInvalidCursor)
 	}
 	if in.Limit < 0 {
-		return nil, nil, errs.Invalid("limit must not be negative")
+		return nil, nil, fmt.Errorf("list audit logs: %w", errInvalidLimit)
 	}
 	limit := in.Limit
 	if limit > 100 {
 		limit = 100
 	}
-	return m.store.ActionLogs(ctx, store.ListActionLogsFilter{
+	rows, next, err := m.store.ActionLogs(ctx, store.ListActionLogsFilter{
 		EntityType: entityType,
 		EntityID:   in.EntityID,
 		EventType:  eventType,
@@ -74,14 +99,25 @@ func (m *Manager) List(ctx context.Context, in ListInput) ([]store.ActionLog, *s
 		Cursor:     in.Cursor,
 		Limit:      int32(limit),
 	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("list audit logs: %w", err)
+	}
+	return rows, next, nil
 }
 
 // Get returns one audit row by id.
 func (m *Manager) Get(ctx context.Context, id uuid.UUID) (store.ActionLog, error) {
 	if id == uuid.Nil {
-		return store.ActionLog{}, errs.Invalid("id must be a valid UUID")
+		return store.ActionLog{}, fmt.Errorf("get audit log: %w", errInvalidID)
 	}
-	return m.store.ActionLog(ctx, id)
+	entry, err := m.store.ActionLog(ctx, id)
+	if err != nil {
+		if isNotFound(err) {
+			return store.ActionLog{}, fmt.Errorf("get audit log %s: %w: %w", id, errNotFound, err)
+		}
+		return store.ActionLog{}, fmt.Errorf("get audit log %s: %w", id, err)
+	}
+	return entry, nil
 }
 
 // Write appends an audit row for an event with no domain row (auditWriter-
@@ -94,13 +130,13 @@ func (m *Manager) Write(ctx context.Context, in store.ActionLogInput) error {
 	in.Summary = strings.TrimSpace(in.Summary)
 	in.ActorType = strings.TrimSpace(in.ActorType)
 	if in.EventType == "" {
-		return errs.Invalid("event_type is required")
+		return fmt.Errorf("write audit log: %w", errEventTypeRequired)
 	}
 	if in.EntityType == "" {
-		return errs.Invalid("entity_type is required")
+		return fmt.Errorf("write audit log: %w", errEntityTypeRequired)
 	}
 	if in.Summary == "" {
-		return errs.Invalid("summary is required")
+		return fmt.Errorf("write audit log: %w", errSummaryRequired)
 	}
 	if in.ActorType == "" {
 		in.ActorType = "system"
@@ -108,7 +144,10 @@ func (m *Manager) Write(ctx context.Context, in store.ActionLogInput) error {
 	switch in.ActorType {
 	case "system", "user", "agent":
 	default:
-		return errs.Invalid("actor_type must be one of system, user, agent")
+		return fmt.Errorf("write audit log: %w", errActorTypeInvalid)
 	}
-	return m.store.WriteActionLog(ctx, in)
+	if err := m.store.WriteActionLog(ctx, in); err != nil {
+		return fmt.Errorf("write audit log: %w", err)
+	}
+	return nil
 }

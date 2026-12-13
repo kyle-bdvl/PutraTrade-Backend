@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -118,11 +120,11 @@ func llmTimeoutCtx(ctx context.Context, timeout time.Duration) (context.Context,
 func doPostJSON(ctx context.Context, client *http.Client, url string, headers map[string]string, payload any, dst any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return errs.Internal("llm request encoding failed")
+		return fmt.Errorf("%w: %w", errs.Internal("llm request encoding failed"), err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return errs.Internal("llm request creation failed")
+		return fmt.Errorf("%w: %w", errs.Internal("llm request creation failed"), err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
@@ -135,7 +137,10 @@ func doPostJSON(ctx context.Context, client *http.Client, url string, headers ma
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return errs.Unavailable("llm provider unavailable")
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errs.Timeout("llm provider request timed out"), err)
+		}
+		return fmt.Errorf("%w: %w", errs.Unavailable("llm provider unavailable"), err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -144,10 +149,13 @@ func doPostJSON(ctx context.Context, client *http.Client, url string, headers ma
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return errs.Unavailable("llm provider unavailable")
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", errs.Timeout("llm provider request timed out"), err)
+		}
+		return fmt.Errorf("%w: %w", errs.Unavailable("llm provider unavailable"), err)
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return errs.Internal("llm provider returned an invalid response")
+		return fmt.Errorf("%w: %w", errs.Internal("llm provider returned an invalid response"), err)
 	}
 	return nil
 }

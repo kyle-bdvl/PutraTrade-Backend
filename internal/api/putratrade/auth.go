@@ -5,7 +5,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/auth"
@@ -55,7 +54,7 @@ type authResponse struct {
 func (h authHandler) Register(w http.ResponseWriter, r *http.Request) {
 	var req registerRequest
 	if err := request.Decode(r, &req); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -65,7 +64,7 @@ func (h authHandler) Register(w http.ResponseWriter, r *http.Request) {
 		DisplayName: req.DisplayName,
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -76,7 +75,7 @@ func (h authHandler) Register(w http.ResponseWriter, r *http.Request) {
 func (h authHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req loginRequest
 	if err := request.Decode(r, &req); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -85,7 +84,7 @@ func (h authHandler) Login(w http.ResponseWriter, r *http.Request) {
 		Password: req.Password,
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -97,7 +96,7 @@ func (h authHandler) Me(w http.ResponseWriter, r *http.Request) {
 	userID := UserFrom(r.Context())
 	user, err := h.auth.Me(r.Context(), userID)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 

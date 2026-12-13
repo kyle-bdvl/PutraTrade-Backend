@@ -9,7 +9,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/auditlog"
@@ -69,12 +68,12 @@ type actionLogListResponse struct {
 func (h actionLogHandler) List(w http.ResponseWriter, r *http.Request) {
 	from, err := optionalQueryDate(r, "from")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	to, err := optionalQueryDate(r, "to")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -82,7 +81,7 @@ func (h actionLogHandler) List(w http.ResponseWriter, r *http.Request) {
 	if raw := strings.TrimSpace(r.URL.Query().Get("entity_id")); raw != "" {
 		parsed, err := uuid.Parse(raw)
 		if err != nil {
-			failure.Respond(w, errs.Invalid("entity_id must be a valid UUID"))
+			response.Error(w, errs.Invalid("entity_id must be a valid UUID"))
 			return
 		}
 		entityID = &parsed
@@ -92,7 +91,7 @@ func (h actionLogHandler) List(w http.ResponseWriter, r *http.Request) {
 	if encoded := r.URL.Query().Get("cursor"); encoded != "" {
 		decoded, err := request.DecodeCursor(encoded)
 		if err != nil {
-			failure.Respond(w, err)
+			response.Error(w, err)
 			return
 		}
 		cursor = &store.Cursor{At: decoded.At, ID: decoded.ID}
@@ -108,7 +107,7 @@ func (h actionLogHandler) List(w http.ResponseWriter, r *http.Request) {
 		Limit:      request.QueryInt(r, "limit", 20),
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -119,13 +118,13 @@ func (h actionLogHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h actionLogHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	row, err := h.logs.Get(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 

@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/store"
@@ -64,7 +63,7 @@ func (h instrumentHandler) List(w http.ResponseWriter, r *http.Request) {
 		Active: true,
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -75,13 +74,13 @@ func (h instrumentHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h instrumentHandler) ByTicker(w http.ResponseWriter, r *http.Request) {
 	ticker, err := request.Ticker(r, "ticker")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	instrument, err := h.instruments.InstrumentByTicker(r.Context(), ticker)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -98,24 +97,24 @@ type barListResponse struct {
 func (h instrumentHandler) BarsInRange(w http.ResponseWriter, r *http.Request) {
 	ticker, err := request.Ticker(r, "ticker")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	from, err := request.QueryDate(r, "from")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	to, err := request.QueryDate(r, "to")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	bars, err := h.instruments.BarsInRange(r.Context(), ticker, from, to)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 

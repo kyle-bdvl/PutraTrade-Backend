@@ -19,6 +19,12 @@ import (
 	"putra-trade/internal/store"
 )
 
+var (
+	errInvalidModelInfo  = errs.Internal("model: invalid info from ML server")
+	errModelNotAvailable = errs.Invalid("model: not available for activation")
+	errNotFound          = errs.NotFound("model not found")
+)
+
 // modelStore is the consumer-side persistence interface used by the model
 // manager. It is implemented by *store.Store.
 type modelStore interface {
@@ -78,7 +84,7 @@ func New(models modelStore, instruments instrumentReader, catalog modelCatalog, 
 func (m *Manager) SyncFromMLServer(ctx context.Context) ([]store.MLModel, error) {
 	tickers, err := m.catalog.ListModels(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list models from ML server: %w", err)
 	}
 
 	sort.Strings(tickers)
@@ -89,7 +95,7 @@ func (m *Manager) SyncFromMLServer(ctx context.Context) ([]store.MLModel, error)
 
 		info, err := m.catalog.GetModelInfo(ctx, requestTicker)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get model info for %s: %w", requestTicker, err)
 		}
 		if err := validateModelInfo(info); err != nil {
 			return nil, err
@@ -102,11 +108,12 @@ func (m *Manager) SyncFromMLServer(ctx context.Context) ([]store.MLModel, error)
 
 		instrument, err := m.instruments.InstrumentByTicker(ctx, ticker)
 		if err != nil {
-			if errs.IsKind(err, errs.KindNotFound) {
+			if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+				// Handled locally: the model is skipped, the error is not returned.
 				m.logger.WarnContext(ctx, "skipping ml model for unknown instrument", "ticker", ticker, "model", info.ModelName)
 				continue
 			}
-			return nil, err
+			return nil, fmt.Errorf("find instrument %s: %w", ticker, err)
 		}
 
 		model, err := m.models.UpsertModel(ctx, store.CreateModelInput{
@@ -138,7 +145,7 @@ func (m *Manager) SyncFromMLServer(ctx context.Context) ([]store.MLModel, error)
 			},
 		})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("upsert model %s: %w", info.ModelName, err)
 		}
 		synced = append(synced, model)
 	}
@@ -148,12 +155,23 @@ func (m *Manager) SyncFromMLServer(ctx context.Context) ([]store.MLModel, error)
 
 // ListModels returns every registered model.
 func (m *Manager) ListModels(ctx context.Context) ([]store.MLModel, error) {
-	return m.models.Models(ctx, store.ListModelsFilter{})
+	models, err := m.models.Models(ctx, store.ListModelsFilter{})
+	if err != nil {
+		return nil, fmt.Errorf("list models: %w", err)
+	}
+	return models, nil
 }
 
 // Model returns a registered model and its ordered feature definitions.
 func (m *Manager) Model(ctx context.Context, id uuid.UUID) (store.MLModel, []store.ModelFeature, error) {
-	return m.models.Model(ctx, id)
+	model, features, err := m.models.Model(ctx, id)
+	if err != nil {
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return store.MLModel{}, nil, fmt.Errorf("get model %s: %w: %w", id, errNotFound, err)
+		}
+		return store.MLModel{}, nil, fmt.Errorf("get model %s: %w", id, err)
+	}
+	return model, features, nil
 }
 
 // ActiveModelForTicker returns the active model registered for the ticker.
@@ -161,9 +179,19 @@ func (m *Manager) ActiveModelForTicker(ctx context.Context, ticker string) (stor
 	normalized := normalizeTicker(ticker)
 	instrument, err := m.instruments.InstrumentByTicker(ctx, normalized)
 	if err != nil {
-		return store.MLModel{}, nil, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return store.MLModel{}, nil, fmt.Errorf("find instrument %s: %w: %w", normalized, errNotFound, err)
+		}
+		return store.MLModel{}, nil, fmt.Errorf("find instrument %s: %w", normalized, err)
 	}
-	return m.models.ActiveModelForInstrument(ctx, instrument.ID)
+	model, features, err := m.models.ActiveModelForInstrument(ctx, instrument.ID)
+	if err != nil {
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return store.MLModel{}, nil, fmt.Errorf("get active model for %s: %w: %w", normalized, errNotFound, err)
+		}
+		return store.MLModel{}, nil, fmt.Errorf("get active model for %s: %w", normalized, err)
+	}
+	return model, features, nil
 }
 
 // ActivateModel promotes a staging or retired model to active. Activation is
@@ -171,16 +199,19 @@ func (m *Manager) ActiveModelForTicker(ctx context.Context, ticker string) (stor
 func (m *Manager) ActivateModel(ctx context.Context, id uuid.UUID) (store.MLModel, error) {
 	model, _, err := m.models.Model(ctx, id)
 	if err != nil {
-		return store.MLModel{}, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return store.MLModel{}, fmt.Errorf("get model %s: %w: %w", id, errNotFound, err)
+		}
+		return store.MLModel{}, fmt.Errorf("get model %s: %w", id, err)
 	}
 	if model.Status == "active" {
 		return model, nil
 	}
 	if model.TrainingInfo["available"] != strconv.FormatBool(true) {
-		return store.MLModel{}, errs.Invalid("model %s version %s is not available for activation", model.Name, model.Version)
+		return store.MLModel{}, fmt.Errorf("model %s version %s is not available for activation: %w", model.Name, model.Version, errModelNotAvailable)
 	}
 
-	return m.models.SetModelStatus(ctx, store.SetModelStatusInput{
+	activated, err := m.models.SetModelStatus(ctx, store.SetModelStatusInput{
 		ID:     id,
 		Status: "active",
 		ActionLog: &store.ActionLogInput{
@@ -195,6 +226,10 @@ func (m *Manager) ActivateModel(ctx context.Context, id uuid.UUID) (store.MLMode
 			OutputSnapshot: map[string]any{"status": "active"},
 		},
 	})
+	if err != nil {
+		return store.MLModel{}, fmt.Errorf("activate model %s: %w", id, err)
+	}
+	return activated, nil
 }
 
 // featuresFor maps the ordered ML feature names to per-model feature
@@ -226,47 +261,47 @@ func (m *Manager) featuresFor(ctx context.Context, info mlclient.ModelInfo) []st
 // validateModelInfo enforces the model contract before anything is persisted.
 func validateModelInfo(info mlclient.ModelInfo) error {
 	if strings.TrimSpace(info.Ticker) == "" {
-		return errs.Internal("ml server returned a model without a ticker")
+		return fmt.Errorf("ml server returned a model without a ticker: %w", errInvalidModelInfo)
 	}
 	if strings.TrimSpace(info.ModelName) == "" {
-		return errs.Internal("ml server returned a model without a name")
+		return fmt.Errorf("ml server returned a model without a name: %w", errInvalidModelInfo)
 	}
 	if strings.TrimSpace(info.ModelVersion) == "" {
-		return errs.Internal("ml server returned a model without a version")
+		return fmt.Errorf("ml server returned a model without a version: %w", errInvalidModelInfo)
 	}
 	if info.PredictionHorizon <= 0 {
-		return errs.Internal("model %s returned an invalid prediction horizon", info.ModelName)
+		return fmt.Errorf("model %s returned an invalid prediction horizon: %w", info.ModelName, errInvalidModelInfo)
 	}
 
 	if len(info.ClassLabels) == 0 {
-		return errs.Internal("model %s returned no class labels", info.ModelName)
+		return fmt.Errorf("model %s returned no class labels: %w", info.ModelName, errInvalidModelInfo)
 	}
 	classes := make(map[string]struct{}, len(info.ClassLabels))
 	for _, class := range info.ClassLabels {
 		if strings.TrimSpace(class) == "" || class == "CLASS_LABEL_UNSPECIFIED" {
-			return errs.Internal("model %s returned an unspecified class label", info.ModelName)
+			return fmt.Errorf("model %s returned an unspecified class label: %w", info.ModelName, errInvalidModelInfo)
 		}
 		if _, exists := classes[class]; exists {
-			return errs.Internal("model %s returned duplicate class label %s", info.ModelName, class)
+			return fmt.Errorf("model %s returned duplicate class label %s: %w", info.ModelName, class, errInvalidModelInfo)
 		}
 		classes[class] = struct{}{}
 	}
 
 	if len(info.FeatureNames) == 0 {
-		return errs.Internal("model %s returned no feature names", info.ModelName)
+		return fmt.Errorf("model %s returned no feature names: %w", info.ModelName, errInvalidModelInfo)
 	}
 	features := make(map[string]struct{}, len(info.FeatureNames))
 	for _, feature := range info.FeatureNames {
 		if strings.TrimSpace(feature) == "" {
-			return errs.Internal("model %s returned an empty feature name", info.ModelName)
+			return fmt.Errorf("model %s returned an empty feature name: %w", info.ModelName, errInvalidModelInfo)
 		}
 		if _, exists := features[feature]; exists {
-			return errs.Internal("model %s returned duplicate feature name %s", info.ModelName, feature)
+			return fmt.Errorf("model %s returned duplicate feature name %s: %w", info.ModelName, feature, errInvalidModelInfo)
 		}
 		features[feature] = struct{}{}
 	}
 	if int(info.ExpectedFeatureCount) != len(info.FeatureNames) {
-		return errs.Internal("model %s expected %d features but reported %d names", info.ModelName, info.ExpectedFeatureCount, len(info.FeatureNames))
+		return fmt.Errorf("model %s expected %d features but reported %d names: %w", info.ModelName, info.ExpectedFeatureCount, len(info.FeatureNames), errInvalidModelInfo)
 	}
 
 	return nil

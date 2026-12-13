@@ -82,8 +82,8 @@ func TestRateLimiterAllowsBurstThen429(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("429 body not JSON: %v (%s)", err, rec.Body)
 	}
-	if env.Error.Code != "too_many_requests" {
-		t.Fatalf("429 error code = %q, want too_many_requests (body %s)", env.Error.Code, rec.Body)
+	if env.Error.Code != "RATE_LIMITED" {
+		t.Fatalf("429 error code = %q, want RATE_LIMITED (body %s)", env.Error.Code, rec.Body)
 	}
 	if rec.Header().Get("Retry-After") == "" {
 		t.Fatal("429 response missing Retry-After header")

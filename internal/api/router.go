@@ -36,8 +36,10 @@ type agentToolGateway interface {
 func newRouter(s *Server) http.Handler {
 	r := chi.NewRouter()
 
-	r.Use(Recovery())
+	// Logging outermost so recovered panics (written via response.Error)
+	// are recorded and logged once by Logging.
 	r.Use(Logging(s.logger))
+	r.Use(Recovery())
 	r.Use(CorrelationID())
 
 	r.Get("/healthz", handleHealth)

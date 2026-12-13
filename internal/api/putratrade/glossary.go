@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"time"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/store"
 )
@@ -40,7 +39,7 @@ type glossaryListResponse struct {
 func (h glossaryHandler) List(w http.ResponseWriter, r *http.Request) {
 	terms, err := h.manager.ListTerms(r.Context())
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -53,7 +52,7 @@ func (h glossaryHandler) GetTerm(w http.ResponseWriter, r *http.Request) {
 
 	term, err := h.manager.GetTerm(r.Context(), key)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 

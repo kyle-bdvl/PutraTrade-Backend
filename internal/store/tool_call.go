@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -106,7 +107,7 @@ func (s *Store) CreateToolCall(ctx context.Context, in CreateToolCallInput) (Too
 		return ToolCall{}, errs.Invalid("tool_name is required")
 	}
 	if _, ok := validToolCallStatuses[in.Status]; !ok {
-		return ToolCall{}, errs.Invalid("invalid tool call status %q", in.Status)
+		return ToolCall{}, errs.Invalid(fmt.Sprintf("invalid tool call status %q", in.Status))
 	}
 	args := in.Arguments
 	if len(args) == 0 {

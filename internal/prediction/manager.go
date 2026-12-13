@@ -23,6 +23,19 @@ import (
 // benchmark is never exposed through prediction routes.
 var tickerPattern = regexp.MustCompile(`^[0-9A-Z]{1,8}\.KL$`)
 
+var (
+	errTickerRequired      = errs.Invalid("ticker is required")
+	errInvalidTicker       = errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+	errInvalidRange        = errs.Invalid("to date must not be before from date")
+	errInvalidCursor       = errs.Invalid("invalid cursor")
+	errInvalidTopN         = errs.Invalid("top_n must not be negative")
+	errInvalidAsOfFuture   = errs.Invalid("as_of_date must not be in the future")
+	errImplausibleAsOfDate = errs.Invalid("as_of_date is not a plausible date")
+	errNotFound            = errs.NotFound("prediction not found")
+	errInvalidModelSchema  = errs.Internal("prediction: active model is missing its class or feature schema")
+	errInvalidMLResponse   = errs.Internal("prediction: invalid ML server response")
+)
+
 // predictionStore is the consumer-side persistence interface used by the
 // manager. It is implemented by *store.Store.
 type predictionStore interface {
@@ -126,10 +139,10 @@ func (m *Manager) Predict(ctx context.Context, in PredictInput) (Detail, error) 
 
 	model, modelFeatures, err := m.models.ActiveModelForTicker(ctx, ticker)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("find active model for %s: %w", ticker, err)
 	}
 	if len(model.Classes) == 0 || len(modelFeatures) == 0 {
-		return Detail{}, errs.Internal("active model for %s is missing its class or feature schema", ticker)
+		return Detail{}, fmt.Errorf("active model for %s is missing its class or feature schema: %w", ticker, errInvalidModelSchema)
 	}
 
 	// Idempotency: (model_id, as_of_date) is unique; return the stored row
@@ -138,8 +151,8 @@ func (m *Manager) Predict(ctx context.Context, in PredictInput) (Detail, error) 
 	if err == nil {
 		return m.enrich(ctx, existing, model, modelFeatures, ticker, true)
 	}
-	if !errs.IsKind(err, errs.KindNotFound) {
-		return Detail{}, err
+	if classified, ok := errs.Classified(err); !ok || classified.Kind != errs.KindNotFound {
+		return Detail{}, fmt.Errorf("find prediction for model %s as of %s: %w", model.ID, asOf.Format("2006-01-02"), err)
 	}
 
 	orderedFeatures := orderedFeatureNames(modelFeatures)
@@ -150,7 +163,7 @@ func (m *Manager) Predict(ctx context.Context, in PredictInput) (Detail, error) 
 
 	built, err := m.features.Build(ctx, model.Name, ticker, asOf, orderedFeatures)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("build features for %s: %w", ticker, err)
 	}
 	featuresMap := make(map[string]float64, len(built))
 	for _, f := range built {
@@ -170,7 +183,7 @@ func (m *Manager) Predict(ctx context.Context, in PredictInput) (Detail, error) 
 		PredictionTimestamp: asOf.Format(time.RFC3339),
 	})
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("predict for %s: %w", ticker, err)
 	}
 
 	if err := validateResponse(resp, ticker, model, featureSet); err != nil {
@@ -243,13 +256,13 @@ func (m *Manager) Predict(ctx context.Context, in PredictInput) (Detail, error) 
 	if err != nil {
 		// Concurrent creation race: the (model_id, as_of_date) unique
 		// constraint lost — fetch and return the stored prediction.
-		if errs.IsKind(err, errs.KindConflict) {
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindConflict {
 			stored, ferr := m.store.PredictionByModelAndDate(ctx, model.ID, asOf)
 			if ferr == nil {
 				return m.enrich(ctx, stored, model, modelFeatures, ticker, true)
 			}
 		}
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("create prediction for %s: %w", ticker, err)
 	}
 
 	for i := range shapRows {
@@ -268,7 +281,10 @@ func (m *Manager) Predict(ctx context.Context, in PredictInput) (Detail, error) 
 func (m *Manager) Prediction(ctx context.Context, id uuid.UUID) (Detail, error) {
 	p, err := m.store.Prediction(ctx, id)
 	if err != nil {
-		return Detail{}, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return Detail{}, fmt.Errorf("get prediction %s: %w: %w", id, errNotFound, err)
+		}
+		return Detail{}, fmt.Errorf("get prediction %s: %w", id, err)
 	}
 	return m.enrich(ctx, p, store.MLModel{}, nil, "", true)
 }
@@ -277,13 +293,13 @@ func (m *Manager) Prediction(ctx context.Context, id uuid.UUID) (Detail, error) 
 func (m *Manager) Predictions(ctx context.Context, in ListInput) ([]Detail, *string, error) {
 	ticker := normalizeTicker(in.Ticker)
 	if ticker != "" && !tickerPattern.MatchString(ticker) {
-		return nil, nil, errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+		return nil, nil, errInvalidTicker
 	}
 	if in.From != nil && in.To != nil && in.To.Before(*in.From) {
-		return nil, nil, errs.Invalid("to date must not be before from date")
+		return nil, nil, errInvalidRange
 	}
 	if in.Cursor != nil && (in.Cursor.At.IsZero() || in.Cursor.ID == uuid.Nil) {
-		return nil, nil, errs.Invalid("invalid cursor")
+		return nil, nil, errInvalidCursor
 	}
 
 	rows, next, err := m.store.Predictions(ctx, store.ListPredictionsFilter{
@@ -294,7 +310,7 @@ func (m *Manager) Predictions(ctx context.Context, in ListInput) ([]Detail, *str
 		Limit:  int32(in.Limit),
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("list predictions: %w", err)
 	}
 
 	out := make([]Detail, 0, len(rows))
@@ -318,11 +334,17 @@ func (m *Manager) LatestForTicker(ctx context.Context, ticker string) (Detail, e
 	}
 	instrument, err := m.store.InstrumentByTicker(ctx, normalized)
 	if err != nil {
-		return Detail{}, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return Detail{}, fmt.Errorf("find instrument %s: %w: %w", normalized, errNotFound, err)
+		}
+		return Detail{}, fmt.Errorf("find instrument %s: %w", normalized, err)
 	}
 	p, err := m.store.LatestPredictionForInstrument(ctx, instrument.ID)
 	if err != nil {
-		return Detail{}, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return Detail{}, fmt.Errorf("get latest prediction for %s: %w: %w", normalized, errNotFound, err)
+		}
+		return Detail{}, fmt.Errorf("get latest prediction for %s: %w", normalized, err)
 	}
 	return m.enrich(ctx, p, store.MLModel{}, nil, normalized, true)
 }
@@ -331,14 +353,17 @@ func (m *Manager) LatestForTicker(ctx context.Context, ticker string) (Detail, e
 // limited to the top N by |value|.
 func (m *Manager) Shap(ctx context.Context, id uuid.UUID, topN int) ([]store.ShapValue, error) {
 	if topN < 0 {
-		return nil, errs.Invalid("top_n must not be negative")
+		return nil, errInvalidTopN
 	}
 	if _, err := m.store.Prediction(ctx, id); err != nil {
-		return nil, err
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return nil, fmt.Errorf("get prediction %s: %w: %w", id, errNotFound, err)
+		}
+		return nil, fmt.Errorf("get prediction %s: %w", id, err)
 	}
 	rows, err := m.store.ShapValues(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get SHAP values for prediction %s: %w", id, err)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
 		if rows[i].Rank != rows[j].Rank {
@@ -370,10 +395,10 @@ func validatePredictInput(in PredictInput) (string, time.Time, error) {
 	asOf = dateOnly(asOf)
 	today := dateOnly(time.Now())
 	if asOf.After(today) {
-		return "", time.Time{}, errs.Invalid("as_of_date must not be in the future")
+		return "", time.Time{}, errInvalidAsOfFuture
 	}
 	if asOf.Before(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)) {
-		return "", time.Time{}, errs.Invalid("as_of_date is not a plausible date")
+		return "", time.Time{}, errImplausibleAsOfDate
 	}
 	return ticker, asOf, nil
 }
@@ -382,10 +407,10 @@ func validatePredictInput(in PredictInput) (string, time.Time, error) {
 func validateTicker(ticker string) (string, error) {
 	normalized := normalizeTicker(ticker)
 	if normalized == "" {
-		return "", errs.Invalid("ticker is required")
+		return "", errTickerRequired
 	}
 	if !tickerPattern.MatchString(normalized) {
-		return "", errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+		return "", errInvalidTicker
 	}
 	return normalized, nil
 }
@@ -419,7 +444,8 @@ func orderedFeatureNames(features []store.ModelFeature) []string {
 // requested under, and must never be persisted.
 func validateResponse(resp mlclient.PredictResponse, ticker string, model store.MLModel, featureSet map[string]struct{}) error {
 	fail := func(format string, args ...any) error {
-		return errs.Internal("ml server response failed validation: "+format, args...)
+		detail := fmt.Sprintf("ml server response failed validation: "+format, args...)
+		return fmt.Errorf("%s: %w", detail, errInvalidMLResponse)
 	}
 
 	if resp.Ticker != "" && normalizeTicker(resp.Ticker) != ticker {
@@ -552,6 +578,10 @@ func (m *Manager) writeFailedAudit(ctx context.Context, model store.MLModel, tic
 		actorID = requestedBy
 	}
 	modelID := model.ID
+	errorKind := errInvalidMLResponse.Code
+	if classified, ok := errs.Classified(reason); ok {
+		errorKind = classified.Code
+	}
 	_ = m.store.WriteActionLog(ctx, store.ActionLogInput{
 		ActorType:  actorType,
 		ActorID:    actorID,
@@ -566,10 +596,9 @@ func (m *Manager) writeFailedAudit(ctx context.Context, model store.MLModel, tic
 			"version":    model.Version,
 		},
 		OutputSnapshot: map[string]any{
-			"error_kind": string(errs.KindInternal),
+			"error_kind": errorKind,
 		},
 	})
-	_ = reason
 }
 
 // enrich loads the producing model, its feature definitions, the ticker and
@@ -581,7 +610,7 @@ func (m *Manager) enrich(ctx context.Context, p store.Prediction, model store.ML
 	if d.Model.ID == uuid.Nil {
 		loaded, loadedFeatures, err := m.store.Model(ctx, p.ModelID)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, fmt.Errorf("get model %s for prediction %s: %w", p.ModelID, p.ID, err)
 		}
 		d.Model = loaded
 		d.ModelFeatures = loadedFeatures
@@ -589,14 +618,14 @@ func (m *Manager) enrich(ctx context.Context, p store.Prediction, model store.ML
 	if d.Ticker == "" {
 		instrument, err := m.store.Instrument(ctx, p.InstrumentID)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, fmt.Errorf("get instrument %s for prediction %s: %w", p.InstrumentID, p.ID, err)
 		}
 		d.Ticker = instrument.Ticker
 	}
 	if withShap {
 		rows, err := m.store.ShapValues(ctx, p.ID)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, fmt.Errorf("get SHAP values for prediction %s: %w", p.ID, err)
 		}
 		if rows == nil {
 			rows = []store.ShapValue{}
@@ -618,7 +647,7 @@ func (m *Manager) enrichLight(ctx context.Context, p store.Prediction, instCache
 	if !ok {
 		instrument, err := m.store.Instrument(ctx, p.InstrumentID)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, fmt.Errorf("get instrument %s for prediction %s: %w", p.InstrumentID, p.ID, err)
 		}
 		ticker = instrument.Ticker
 		instCache[p.InstrumentID] = ticker
@@ -627,7 +656,7 @@ func (m *Manager) enrichLight(ctx context.Context, p store.Prediction, instCache
 	if !ok {
 		loaded, _, err := m.store.Model(ctx, p.ModelID)
 		if err != nil {
-			return Detail{}, err
+			return Detail{}, fmt.Errorf("get model %s for prediction %s: %w", p.ModelID, p.ID, err)
 		}
 		model = loaded
 		modelCache[p.ModelID] = model

@@ -16,6 +16,11 @@ import (
 var _ newsStore = (*store.Store)(nil)
 var _ newsProvider = newsfeed.NoopProvider{}
 
+func hasKind(err error, kind errs.Kind) bool {
+	classified, ok := errs.Classified(err)
+	return ok && classified.Kind == kind
+}
+
 // mockStore is a scripted newsStore with fn fields backed by an in-memory
 // article list, so upserted articles show up on the re-list.
 type mockStore struct {
@@ -244,7 +249,7 @@ func TestSearchProviderDownEmptyCacheIsUnavailable(t *testing.T) {
 	m := New(s, p, Config{Now: fixedNow})
 
 	_, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL"})
-	if !errs.IsKind(err, errs.KindUnavailable) {
+	if !hasKind(err, errs.KindUnavailable) {
 		t.Errorf("Search error = %v, want Unavailable", err)
 	}
 }
@@ -294,7 +299,7 @@ func TestSearchValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := m.Search(context.Background(), tt.in); !errs.IsKind(err, errs.KindInvalid) {
+			if _, err := m.Search(context.Background(), tt.in); !hasKind(err, errs.KindInvalid) {
 				t.Errorf("Search error = %v, want Invalid", err)
 			}
 		})
@@ -307,7 +312,7 @@ func TestSearchInstrumentNotFoundPassthrough(t *testing.T) {
 	}}
 	m := New(s, &mockProvider{}, Config{Now: fixedNow})
 
-	if _, err := m.Search(context.Background(), SearchInput{Ticker: "9999.KL"}); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := m.Search(context.Background(), SearchInput{Ticker: "9999.KL"}); !hasKind(err, errs.KindNotFound) {
 		t.Errorf("Search error = %v, want NotFound", err)
 	}
 }
@@ -321,10 +326,10 @@ func TestNewsArticlePassthrough(t *testing.T) {
 	if err != nil || got.ID != article.ID {
 		t.Errorf("NewsArticle = %+v, %v; want the stored article", got, err)
 	}
-	if _, err := m.NewsArticle(context.Background(), uuid.New()); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := m.NewsArticle(context.Background(), uuid.New()); !hasKind(err, errs.KindNotFound) {
 		t.Errorf("missing NewsArticle error = %v, want NotFound", err)
 	}
-	if _, err := m.NewsArticle(context.Background(), uuid.Nil); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.NewsArticle(context.Background(), uuid.Nil); !hasKind(err, errs.KindInvalid) {
 		t.Errorf("nil NewsArticle error = %v, want Invalid", err)
 	}
 }

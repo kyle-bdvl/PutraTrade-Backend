@@ -89,7 +89,7 @@ func (s *Store) CreateExplanation(ctx context.Context, in CreateExplanationInput
 		return nil
 	})
 	if err != nil {
-		return Explanation{}, s.MapError(err)
+		return Explanation{}, err
 	}
 	return explanationRecord(out), nil
 }

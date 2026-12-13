@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"time"
 
 	"google.golang.org/grpc"
@@ -44,7 +45,7 @@ func New(cfg config.MLConfig) (*Client, error) {
 
 	conn, err := grpc.NewClient(addr, opts...)
 	if err != nil {
-		return nil, errs.Unavailable("failed to create ml server client")
+		return nil, fmt.Errorf("%w: %w", errs.Unavailable("failed to create ml server client"), err)
 	}
 
 	timeout := cfg.PredictTimeout
@@ -123,30 +124,33 @@ func (c *Client) withTimeout(ctx context.Context) (context.Context, context.Canc
 }
 
 // mapError converts gRPC status codes into classified backend errors and keeps
-// raw status text out of client responses.
+// raw status text out of client responses. Both the classified error and the
+// raw cause are wrapped so the cause survives to boundary logs.
 func mapError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return err
+		return fmt.Errorf("%w: %w", errs.Timeout("ml server request timed out"), err)
 	}
 
 	st, ok := status.FromError(err)
 	if !ok {
-		return errs.Internal("ml server request failed")
+		return fmt.Errorf("%w: %w", errs.Upstream("ml server request failed"), err)
 	}
 
 	switch st.Code() {
-	case codes.Unavailable, codes.DeadlineExceeded:
-		return errs.Unavailable("ml server is unavailable")
+	case codes.Unavailable:
+		return fmt.Errorf("%w: %w", errs.Unavailable("ml server is unavailable"), err)
+	case codes.DeadlineExceeded:
+		return fmt.Errorf("%w: %w", errs.Timeout("ml server request timed out"), err)
 	case codes.InvalidArgument:
-		return errs.Invalid("ml server rejected the request")
+		return fmt.Errorf("%w: %w", errs.Invalid("ml server rejected the request"), err)
 	case codes.NotFound:
-		return errs.NotFound("ml server model not found")
+		return fmt.Errorf("%w: %w", errs.NotFound("ml server model not found"), err)
 	case codes.Canceled:
 		return context.Canceled
 	default:
-		return errs.Internal("ml server request failed")
+		return fmt.Errorf("%w: %w", errs.Upstream("ml server request failed"), err)
 	}
 }

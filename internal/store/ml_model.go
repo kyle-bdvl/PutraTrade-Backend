@@ -177,7 +177,7 @@ func (s *Store) UpsertModel(ctx context.Context, in CreateModelInput) (MLModel, 
 		return nil
 	})
 	if err != nil {
-		return MLModel{}, s.MapError(err)
+		return MLModel{}, err
 	}
 	return mlModelRecord(out), nil
 }
@@ -273,7 +273,7 @@ func (s *Store) SetModelStatus(ctx context.Context, in SetModelStatusInput) (MLM
 		return nil
 	})
 	if err != nil {
-		return MLModel{}, s.MapError(err)
+		return MLModel{}, err
 	}
 	return mlModelRecord(out), nil
 }

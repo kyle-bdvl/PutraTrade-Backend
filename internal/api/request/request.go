@@ -5,6 +5,7 @@ package request
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -27,7 +28,7 @@ func Decode(r *http.Request, dst any) error {
 		return errs.Invalid("request body is required")
 	}
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
-		return errs.Invalid("request body must be valid JSON: %v", err.Error())
+		return fmt.Errorf("%w: %w", errs.Invalid("request body must be valid JSON"), err)
 	}
 	return nil
 }
@@ -36,7 +37,7 @@ func Decode(r *http.Request, dst any) error {
 func ID(r *http.Request, key string) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue(key))
 	if err != nil {
-		return uuid.Nil, errs.Invalid("%s must be a valid UUID", key)
+		return uuid.Nil, fmt.Errorf("%w: %w", errs.Invalid(fmt.Sprintf("%s must be a valid UUID", key)), err)
 	}
 	return id, nil
 }
@@ -45,7 +46,7 @@ func ID(r *http.Request, key string) (uuid.UUID, error) {
 func Ticker(r *http.Request, key string) (string, error) {
 	ticker := strings.ToUpper(strings.TrimSpace(r.PathValue(key)))
 	if !tickerPattern.MatchString(ticker) {
-		return "", errs.Invalid("%s must match ^[0-9A-Z]{1,8}\\.KL$", key)
+		return "", errs.Invalid(fmt.Sprintf("%s must match ^[0-9A-Z]{1,8}\\.KL$", key))
 	}
 	return ticker, nil
 }
@@ -72,11 +73,11 @@ func QueryInt(r *http.Request, key string, defaultValue int) int {
 func QueryDate(r *http.Request, key string) (time.Time, error) {
 	value := r.URL.Query().Get(key)
 	if value == "" {
-		return time.Time{}, errs.Invalid("%s is required", key)
+		return time.Time{}, errs.Invalid(fmt.Sprintf("%s is required", key))
 	}
 	parsed, err := time.Parse("2006-01-02", value)
 	if err != nil {
-		return time.Time{}, errs.Invalid("%s must be a date formatted as YYYY-MM-DD", key)
+		return time.Time{}, fmt.Errorf("%w: %w", errs.Invalid(fmt.Sprintf("%s must be a date formatted as YYYY-MM-DD", key)), err)
 	}
 	return parsed, nil
 }
@@ -97,7 +98,7 @@ func EncodeCursor(c Cursor) (string, error) {
 func DecodeCursor(encoded string) (Cursor, error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return Cursor{}, errs.Invalid("invalid cursor")
+		return Cursor{}, fmt.Errorf("%w: %w", errs.Invalid("invalid cursor"), err)
 	}
 	parts := strings.SplitN(string(decoded), "|", 2)
 	if len(parts) != 2 {
@@ -105,11 +106,11 @@ func DecodeCursor(encoded string) (Cursor, error) {
 	}
 	id, err := uuid.Parse(parts[1])
 	if err != nil {
-		return Cursor{}, errs.Invalid("invalid cursor")
+		return Cursor{}, fmt.Errorf("%w: %w", errs.Invalid("invalid cursor"), err)
 	}
 	at, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
-		return Cursor{}, errs.Invalid("invalid cursor")
+		return Cursor{}, fmt.Errorf("%w: %w", errs.Invalid("invalid cursor"), err)
 	}
 	return Cursor{At: at, ID: id}, nil
 }

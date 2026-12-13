@@ -2,6 +2,7 @@ package putratrade
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -9,7 +10,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/errs"
@@ -121,13 +121,13 @@ type shapDetailResponse struct {
 func (h predictionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	var body createPredictionRequest
 	if err := request.Decode(r, &body); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	asOf, err := optionalBodyDate(body.AsOfDate)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -143,7 +143,7 @@ func (h predictionHandler) Create(w http.ResponseWriter, r *http.Request) {
 		Source:      "api",
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -154,12 +154,12 @@ func (h predictionHandler) Create(w http.ResponseWriter, r *http.Request) {
 func (h predictionHandler) List(w http.ResponseWriter, r *http.Request) {
 	from, err := optionalQueryDate(r, "from")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	to, err := optionalQueryDate(r, "to")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -167,7 +167,7 @@ func (h predictionHandler) List(w http.ResponseWriter, r *http.Request) {
 	if encoded := r.URL.Query().Get("cursor"); encoded != "" {
 		decoded, err := request.DecodeCursor(encoded)
 		if err != nil {
-			failure.Respond(w, err)
+			response.Error(w, err)
 			return
 		}
 		cursor = &store.Cursor{At: decoded.At, ID: decoded.ID}
@@ -181,7 +181,7 @@ func (h predictionHandler) List(w http.ResponseWriter, r *http.Request) {
 		Limit:  request.QueryInt(r, "limit", 20),
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -192,13 +192,13 @@ func (h predictionHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h predictionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	detail, err := h.predictions.Prediction(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -209,7 +209,7 @@ func (h predictionHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h predictionHandler) Shap(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -217,18 +217,18 @@ func (h predictionHandler) Shap(w http.ResponseWriter, r *http.Request) {
 	if _, present := r.URL.Query()["top_n"]; present && topN == 0 && r.URL.Query().Get("top_n") != "0" && r.URL.Query().Get("top_n") != "" {
 		// QueryInt falls back to the default on unparsable input; an
 		// explicit non-numeric top_n is a client error.
-		failure.Respond(w, errs.Invalid("top_n must be an integer"))
+		response.Error(w, errs.Invalid("top_n must be an integer"))
 		return
 	}
 
 	detail, err := h.predictions.Prediction(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	rows, err := h.predictions.Shap(r.Context(), id, topN)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -239,13 +239,13 @@ func (h predictionHandler) Shap(w http.ResponseWriter, r *http.Request) {
 func (h predictionHandler) Latest(w http.ResponseWriter, r *http.Request) {
 	ticker, err := request.Ticker(r, "ticker")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	detail, err := h.predictions.LatestForTicker(r.Context(), ticker)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -347,7 +347,7 @@ func optionalBodyDate(value string) (time.Time, error) {
 	}
 	parsed, err := time.Parse("2006-01-02", value)
 	if err != nil {
-		return time.Time{}, errs.Invalid("as_of_date must be a date formatted as YYYY-MM-DD")
+		return time.Time{}, fmt.Errorf("%w: %w", errs.Invalid("as_of_date must be a date formatted as YYYY-MM-DD"), err)
 	}
 	return parsed, nil
 }
@@ -361,7 +361,7 @@ func optionalQueryDate(r *http.Request, key string) (*time.Time, error) {
 	}
 	parsed, err := time.Parse("2006-01-02", value)
 	if err != nil {
-		return nil, errs.Invalid("%s must be a date formatted as YYYY-MM-DD", key)
+		return nil, fmt.Errorf("%w: %w", errs.Invalid(fmt.Sprintf("%s must be a date formatted as YYYY-MM-DD", key)), err)
 	}
 	return &parsed, nil
 }

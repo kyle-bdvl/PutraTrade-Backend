@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -151,7 +152,7 @@ func (s *Store) NewsArticles(ctx context.Context, f ListNewsFilter) ([]NewsArtic
 // pair is a no-op (ON CONFLICT DO NOTHING).
 func (s *Store) LinkNewsInstrument(ctx context.Context, articleID uuid.UUID, instrumentID uuid.UUID, matchMethod string) error {
 	if _, ok := validNewsMatchMethods[matchMethod]; !ok {
-		return errs.Invalid("invalid match_method %q", matchMethod)
+		return errs.Invalid(fmt.Sprintf("invalid match_method %q", matchMethod))
 	}
 	err := s.queries.LinkNewsInstrument(ctx, database.LinkNewsInstrumentParams{
 		ArticleID:    articleID,

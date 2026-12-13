@@ -21,6 +21,12 @@ import (
 
 var _ agentStore = (*store.Store)(nil)
 
+// isKind reports whether err is classified with the given kind.
+func isKind(err error, kind errs.Kind) bool {
+	classified, ok := errs.Classified(err)
+	return ok && classified.Kind == kind
+}
+
 // --- in-memory fake store ---
 
 type fakeStore struct {
@@ -387,7 +393,7 @@ func TestSendMessageLLMErrorUnavailable(t *testing.T) {
 	session, _ := m.CreateSession(ctx, userID, CreateSessionInput{})
 
 	_, err := m.SendMessage(ctx, session.ID, userID, "hi")
-	if !errs.IsKind(err, errs.KindUnavailable) {
+	if !isKind(err, errs.KindUnavailable) {
 		t.Fatalf("err = %v want unavailable", err)
 	}
 	if strings.Contains(err.Error(), "SENTINEL") {
@@ -409,16 +415,16 @@ func TestOwnershipNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
-	if _, err := m.Session(ctx, other, session.ID); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := m.Session(ctx, other, session.ID); !isKind(err, errs.KindNotFound) {
 		t.Fatalf("Session other = %v", err)
 	}
-	if err := m.DeleteSession(ctx, other, session.ID); !errs.IsKind(err, errs.KindNotFound) {
+	if err := m.DeleteSession(ctx, other, session.ID); !isKind(err, errs.KindNotFound) {
 		t.Fatalf("Delete other = %v", err)
 	}
-	if _, err := m.Messages(ctx, other, session.ID); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := m.Messages(ctx, other, session.ID); !isKind(err, errs.KindNotFound) {
 		t.Fatalf("Messages other = %v", err)
 	}
-	if _, err := m.SendMessage(ctx, session.ID, other, "hi"); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := m.SendMessage(ctx, session.ID, other, "hi"); !isKind(err, errs.KindNotFound) {
 		t.Fatalf("Send other = %v", err)
 	}
 	// Owner still works.
@@ -437,10 +443,10 @@ func TestSendMessageTextValidation(t *testing.T) {
 	m := New(fs, &fakeLLM{}, &fakeGateway{}, &fakeAudit{}, &fakePredictions{}, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, Config{MaxUserMessageChars: 5})
 	session, _ := m.CreateSession(ctx, userID, CreateSessionInput{})
 
-	if _, err := m.SendMessage(ctx, session.ID, userID, "   "); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.SendMessage(ctx, session.ID, userID, "   "); !isKind(err, errs.KindInvalid) {
 		t.Fatalf("empty = %v want invalid", err)
 	}
-	if _, err := m.SendMessage(ctx, session.ID, userID, "123456"); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.SendMessage(ctx, session.ID, userID, "123456"); !isKind(err, errs.KindInvalid) {
 		t.Fatalf("too long = %v want invalid", err)
 	}
 	if len(fs.messages[session.ID]) != 0 {
@@ -467,11 +473,11 @@ func TestCreateSessionTickerResolution(t *testing.T) {
 		t.Fatalf("instrument = %v", s.InstrumentID)
 	}
 	bad := "not-a-ticker"
-	if _, err := m.CreateSession(ctx, userID, CreateSessionInput{Ticker: &bad}); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.CreateSession(ctx, userID, CreateSessionInput{Ticker: &bad}); !isKind(err, errs.KindInvalid) {
 		t.Fatalf("bad ticker = %v want invalid", err)
 	}
 	missing := "9999.KL"
-	if _, err := m.CreateSession(ctx, userID, CreateSessionInput{Ticker: &missing}); !errs.IsKind(err, errs.KindNotFound) {
+	if _, err := m.CreateSession(ctx, userID, CreateSessionInput{Ticker: &missing}); !isKind(err, errs.KindNotFound) {
 		t.Fatalf("missing ticker = %v want notfound", err)
 	}
 }
@@ -553,10 +559,10 @@ func TestExplainXORValidation(t *testing.T) {
 	userID := uuid.New()
 	m := newTestManager(newFakeStore(), &fakeLLM{}, &fakeGateway{}, &fakeAudit{})
 	a, b := uuid.New(), uuid.New()
-	if _, err := m.Explain(ctx, userID, ExplainInput{}); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.Explain(ctx, userID, ExplainInput{}); !isKind(err, errs.KindInvalid) {
 		t.Fatalf("neither = %v want invalid", err)
 	}
-	if _, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &a, DecisionID: &b}); !errs.IsKind(err, errs.KindInvalid) {
+	if _, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &a, DecisionID: &b}); !isKind(err, errs.KindInvalid) {
 		t.Fatalf("both = %v want invalid", err)
 	}
 }
@@ -594,7 +600,7 @@ func TestExplainLLMErrorNoCreate(t *testing.T) {
 	m := New(fs, llmFake, &fakeGateway{}, &fakeAudit{}, preds, &fakeDecisions{}, &fakeNews{}, &fakeInstruments{}, Config{})
 
 	_, err := m.Explain(ctx, userID, ExplainInput{PredictionID: &predID})
-	if !errs.IsKind(err, errs.KindUnavailable) {
+	if !isKind(err, errs.KindUnavailable) {
 		t.Fatalf("err = %v want unavailable", err)
 	}
 	if len(fs.explanations) != 0 {

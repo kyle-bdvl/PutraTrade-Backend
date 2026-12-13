@@ -7,6 +7,7 @@ package decision
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -20,6 +21,37 @@ import (
 
 // tickerPattern matches tradable Bursa tickers, e.g. '1155.KL'.
 var tickerPattern = regexp.MustCompile(`^[0-9A-Z]{1,8}\.KL$`)
+
+var (
+	errInvalidPredictionID = errs.Invalid("prediction id must be a valid UUID")
+	errInvalidID           = errs.Invalid("id must be a valid UUID")
+	errInvalidTicker       = errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+	errInvalidRange        = errs.Invalid("to date must not be before from date")
+	errInvalidCursor       = errs.Invalid("invalid cursor")
+	errInvalidLimit        = errs.Invalid("limit must not be negative")
+	errNotFound            = errs.NotFound("decision not found")
+	errConflict            = errs.Conflict("decision: request conflicts with the current state")
+)
+
+// isNotFound reports whether err is the store's not-found error or any other
+// classified not-found error in the chain.
+func isNotFound(err error) bool {
+	if errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	c, ok := errs.Classified(err)
+	return ok && c.Kind == errs.KindNotFound
+}
+
+// isConflict reports whether err is the store's conflict error or any other
+// classified conflict error in the chain.
+func isConflict(err error) bool {
+	if errors.Is(err, store.ErrConflict) {
+		return true
+	}
+	c, ok := errs.Classified(err)
+	return ok && c.Kind == errs.KindConflict
+}
 
 // decisionStore is the consumer-side persistence interface used by the
 // manager. It is implemented by *store.Store.
@@ -118,19 +150,22 @@ type Detail struct {
 // transaction, and returns it. It never executes the decision.
 func (m *Manager) Evaluate(ctx context.Context, predictionID uuid.UUID, actorID *uuid.UUID) (Detail, error) {
 	if predictionID == uuid.Nil {
-		return Detail{}, errs.Invalid("prediction id must be a valid UUID")
+		return Detail{}, fmt.Errorf("evaluate prediction: %w", errInvalidPredictionID)
 	}
 	pred, err := m.store.Prediction(ctx, predictionID)
 	if err != nil {
-		return Detail{}, err
+		if isNotFound(err) {
+			return Detail{}, fmt.Errorf("evaluate prediction %s: %w: %w", predictionID, errNotFound, err)
+		}
+		return Detail{}, fmt.Errorf("evaluate prediction %s: %w", predictionID, err)
 	}
 	model, _, err := m.store.Model(ctx, pred.ModelID)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("evaluate prediction %s: load model %s: %w", predictionID, pred.ModelID, err)
 	}
 	instrument, err := m.store.Instrument(ctx, pred.InstrumentID)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("evaluate prediction %s: load instrument %s: %w", predictionID, pred.InstrumentID, err)
 	}
 
 	ruleCtx := RuleContext{
@@ -201,7 +236,10 @@ func (m *Manager) Evaluate(ctx context.Context, predictionID uuid.UUID, actorID 
 		},
 	})
 	if err != nil {
-		return Detail{}, err
+		if isConflict(err) {
+			return Detail{}, fmt.Errorf("evaluate prediction %s: %w: %w", predictionID, errConflict, err)
+		}
+		return Detail{}, fmt.Errorf("evaluate prediction %s: create decision: %w", predictionID, err)
 	}
 	// The executor is deliberately NOT called: v1 decisions stay "proposed"
 	// and execution is behind the executor interface ([OPEN] #3).
@@ -211,15 +249,18 @@ func (m *Manager) Evaluate(ctx context.Context, predictionID uuid.UUID, actorID 
 // Decision returns one decision enriched with its ticker.
 func (m *Manager) Decision(ctx context.Context, id uuid.UUID) (Detail, error) {
 	if id == uuid.Nil {
-		return Detail{}, errs.Invalid("id must be a valid UUID")
+		return Detail{}, fmt.Errorf("get decision: %w", errInvalidID)
 	}
 	d, err := m.store.Decision(ctx, id)
 	if err != nil {
-		return Detail{}, err
+		if isNotFound(err) {
+			return Detail{}, fmt.Errorf("get decision %s: %w: %w", id, errNotFound, err)
+		}
+		return Detail{}, fmt.Errorf("get decision %s: %w", id, err)
 	}
 	instrument, err := m.store.Instrument(ctx, d.InstrumentID)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("get decision %s: load instrument %s: %w", id, d.InstrumentID, err)
 	}
 	return Detail{Decision: d, Ticker: instrument.Ticker}, nil
 }
@@ -228,19 +269,19 @@ func (m *Manager) Decision(ctx context.Context, id uuid.UUID) (Detail, error) {
 // enriched with its ticker.
 func (m *Manager) ForPrediction(ctx context.Context, predictionID uuid.UUID) (Detail, error) {
 	if predictionID == uuid.Nil {
-		return Detail{}, errs.Invalid("prediction id must be a valid UUID")
+		return Detail{}, fmt.Errorf("get decision for prediction: %w", errInvalidPredictionID)
 	}
 	rows, err := m.store.DecisionsByPrediction(ctx, predictionID)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("get decision for prediction %s: %w", predictionID, err)
 	}
 	if len(rows) == 0 {
-		return Detail{}, errs.NotFound("decision not found for prediction")
+		return Detail{}, fmt.Errorf("get decision for prediction %s: %w", predictionID, errNotFound)
 	}
 	d := rows[0]
 	instrument, err := m.store.Instrument(ctx, d.InstrumentID)
 	if err != nil {
-		return Detail{}, err
+		return Detail{}, fmt.Errorf("get decision for prediction %s: load instrument %s: %w", predictionID, d.InstrumentID, err)
 	}
 	return Detail{Decision: d, Ticker: instrument.Ticker}, nil
 }
@@ -253,23 +294,23 @@ func (m *Manager) Decisions(ctx context.Context, in ListInput) ([]Detail, *strin
 	resolvedTicker := ""
 	if ticker != "" {
 		if !tickerPattern.MatchString(ticker) {
-			return nil, nil, errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$")
+			return nil, nil, fmt.Errorf("list decisions: %w", errInvalidTicker)
 		}
 		instrument, err := m.store.InstrumentByTicker(ctx, ticker)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("list decisions: resolve ticker %s: %w", ticker, err)
 		}
 		instrumentID = &instrument.ID
 		resolvedTicker = instrument.Ticker
 	}
 	if in.From != nil && in.To != nil && in.To.Before(*in.From) {
-		return nil, nil, errs.Invalid("to date must not be before from date")
+		return nil, nil, fmt.Errorf("list decisions: %w", errInvalidRange)
 	}
 	if in.Cursor != nil && (in.Cursor.At.IsZero() || in.Cursor.ID == uuid.Nil) {
-		return nil, nil, errs.Invalid("invalid cursor")
+		return nil, nil, fmt.Errorf("list decisions: %w", errInvalidCursor)
 	}
 	if in.Limit < 0 {
-		return nil, nil, errs.Invalid("limit must not be negative")
+		return nil, nil, fmt.Errorf("list decisions: %w", errInvalidLimit)
 	}
 	limit := in.Limit
 	if limit > 100 {
@@ -284,7 +325,7 @@ func (m *Manager) Decisions(ctx context.Context, in ListInput) ([]Detail, *strin
 		Limit:        int32(limit),
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("list decisions: %w", err)
 	}
 
 	out := make([]Detail, 0, len(rows))
@@ -297,7 +338,7 @@ func (m *Manager) Decisions(ctx context.Context, in ListInput) ([]Detail, *strin
 		if !ok {
 			instrument, err := m.store.Instrument(ctx, d.InstrumentID)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, fmt.Errorf("list decisions: load instrument %s: %w", d.InstrumentID, err)
 			}
 			tcker = instrument.Ticker
 			instCache[d.InstrumentID] = tcker

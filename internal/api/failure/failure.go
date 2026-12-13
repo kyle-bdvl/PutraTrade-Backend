@@ -1,49 +1,35 @@
-// Package failure maps classified backend errors to HTTP responses.
+// Package failure maps classified backend errors to safe HTTP responses.
+//
+// Only Code and Message reach the client; raw causes stay in logs. Errors
+// with no classified *Error in their chain become a generic 500.
 package failure
 
 import (
 	"net/http"
 
-	"putra-trade/internal/api/response"
 	"putra-trade/internal/errs"
 )
 
-// Status maps an error to an HTTP status code using the error kind.
-func Status(err error) int {
-	kind, ok := errs.KindOf(err)
-	if !ok {
-		return http.StatusInternalServerError
-	}
-	return kind.StatusCode()
+// Detail is the client-visible error body: a stable code and a safe message.
+type Detail struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
-// ErrorCode returns the machine-readable error code for an error.
-func ErrorCode(err error) string {
-	kind, ok := errs.KindOf(err)
-	if !ok {
-		return string(errs.KindInternal)
+// Details maps err to an HTTP status and a safe response body via
+// errs.Classified. Unclassified errors (and classified errors without a
+// message) return 500 INTERNAL_ERROR with a generic message, so raw causes
+// are never leaked to clients.
+func Details(err error) (int, Detail) {
+	if e, ok := errs.Classified(err); ok {
+		msg := e.Message
+		if msg == "" {
+			msg = "internal server error"
+		}
+		return e.Kind.StatusCode(), Detail{Code: e.Code, Message: msg}
 	}
-	return string(kind)
-}
-
-// ErrorMessage returns the safe message for an error.
-func ErrorMessage(err error) string {
-	kind, ok := errs.KindOf(err)
-	if !ok {
-		return string(errs.KindInternal)
+	return http.StatusInternalServerError, Detail{
+		Code:    "INTERNAL_ERROR",
+		Message: "internal server error",
 	}
-	if kind != errs.KindInternal {
-		return kind.String()
-	}
-	return err.Error()
-}
-
-// Respond writes the error envelope for the given error.
-func Respond(w http.ResponseWriter, err error) {
-	kind, ok := errs.KindOf(err)
-	if !ok {
-		kind = errs.KindInternal
-	}
-
-	response.Error(w, kind.StatusCode(), string(kind), ErrorMessage(err))
 }

@@ -88,7 +88,8 @@ func TestListValidation(t *testing.T) {
 		{Limit: -1},
 	}
 	for i, in := range cases {
-		if _, _, err := m.List(ctx, in); !errs.IsKind(err, errs.KindInvalid) {
+		_, _, err := m.List(ctx, in)
+		if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 			t.Errorf("case %d error = %v, want invalid", i, err)
 		}
 	}
@@ -96,10 +97,12 @@ func TestListValidation(t *testing.T) {
 
 func TestGetValidationAndNotFound(t *testing.T) {
 	m := New(&mockStore{})
-	if _, err := m.Get(context.Background(), uuid.Nil); !errs.IsKind(err, errs.KindInvalid) {
+	_, err := m.Get(context.Background(), uuid.Nil)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 		t.Errorf("nil id error = %v, want invalid", err)
 	}
-	if _, err := m.Get(context.Background(), uuid.New()); !errs.IsKind(err, errs.KindNotFound) {
+	_, err = m.Get(context.Background(), uuid.New())
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindNotFound {
 		t.Errorf("missing error = %v, want not found", err)
 	}
 }
@@ -126,7 +129,8 @@ func TestWriteDefaultsAndValidates(t *testing.T) {
 		{EventType: "x", EntityType: "prediction"},
 		{EventType: "x", EntityType: "prediction", Summary: "x", ActorType: "robot"},
 	} {
-		if err := m.Write(context.Background(), in); !errs.IsKind(err, errs.KindInvalid) {
+		err := m.Write(context.Background(), in)
+		if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
 			t.Errorf("Write(%+v) error = %v, want invalid", in, err)
 		}
 	}

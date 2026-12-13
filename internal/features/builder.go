@@ -6,6 +6,7 @@ package features
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -72,7 +73,7 @@ func (b *Builder) Build(ctx context.Context, modelName string, ticker string, as
 	bars = barsUpTo(bars, asOf)
 	sortBars(bars)
 	if len(bars) == 0 {
-		return nil, errs.Unavailable("no market bars are available for %s", ticker)
+		return nil, errs.Unavailable(fmt.Sprintf("no market bars are available for %s", ticker))
 	}
 
 	var benchmark []store.MarketBar
@@ -90,7 +91,7 @@ func (b *Builder) Build(ctx context.Context, modelName string, ticker string, as
 			return nil, err
 		}
 		if math.IsNaN(value) || math.IsInf(value, 0) {
-			return nil, errs.Internal("feature %s computed a non-finite value", name)
+			return nil, errs.Internal(fmt.Sprintf("feature %s computed a non-finite value", name))
 		}
 		out = append(out, mlclient.Feature{Name: name, Value: value})
 	}
@@ -101,8 +102,8 @@ func (b *Builder) Build(ctx context.Context, modelName string, ticker string, as
 func (b *Builder) benchmarkBars(ctx context.Context, from time.Time, asOf time.Time) ([]store.MarketBar, error) {
 	benchmark, err := b.bars.InstrumentByTicker(ctx, benchmarkTicker)
 	if err != nil {
-		if errs.IsKind(err, errs.KindNotFound) {
-			return nil, errs.Unavailable("benchmark market data is not available")
+		if classified, ok := errs.Classified(err); ok && classified.Kind == errs.KindNotFound {
+			return nil, fmt.Errorf("%w: %w", errs.Unavailable("benchmark market data is not available"), err)
 		}
 		return nil, err
 	}
@@ -160,7 +161,7 @@ func computeFeature(modelName string, rawName string, bars []store.MarketBar, be
 	case "relative_strength_klci":
 		return relativeStrength(bars, benchmark, 20)
 	default:
-		return 0, errs.Invalid("feature %s is not supported by the feature builder", rawName)
+		return 0, errs.Invalid(fmt.Sprintf("feature %s is not supported by the feature builder", rawName))
 	}
 }
 
@@ -186,7 +187,7 @@ func priceToSMA20(modelName string, bars []store.MarketBar) (float64, error) {
 // sma returns the mean of the last period values.
 func sma(values []float64, period int) (float64, error) {
 	if len(values) < period {
-		return 0, errs.Unavailable("at least %d bars are required", period)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period))
 	}
 	sum := 0.0
 	for _, value := range values[len(values)-period:] {
@@ -198,7 +199,7 @@ func sma(values []float64, period int) (float64, error) {
 // rsi computes Wilder's Relative Strength Index over the given period.
 func rsi(closes []float64, period int) (float64, error) {
 	if len(closes) < period+1 {
-		return 0, errs.Unavailable("at least %d bars are required", period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period+1))
 	}
 
 	gain := 0.0
@@ -254,7 +255,7 @@ func macd(closes []float64) (float64, error) {
 // the first period.
 func ema(values []float64, period int) (float64, error) {
 	if len(values) < period {
-		return 0, errs.Unavailable("at least %d bars are required", period)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period))
 	}
 	seed := 0.0
 	for _, value := range values[:period] {
@@ -271,7 +272,7 @@ func ema(values []float64, period int) (float64, error) {
 // atr returns Wilder's Average True Range over the given period.
 func atr(bars []store.MarketBar, period int) (float64, error) {
 	if len(bars) < period+1 {
-		return 0, errs.Unavailable("at least %d bars are required", period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period+1))
 	}
 	trueRanges := make([]float64, 0, len(bars)-1)
 	for i := 1; i < len(bars); i++ {
@@ -287,7 +288,7 @@ func atr(bars []store.MarketBar, period int) (float64, error) {
 // adx returns the 14-period Average Directional Index.
 func adx(bars []store.MarketBar, period int) (float64, error) {
 	if len(bars) < 2*period+1 {
-		return 0, errs.Unavailable("at least %d bars are required", 2*period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", 2*period+1))
 	}
 
 	plusDM := make([]float64, 0, len(bars)-1)
@@ -333,7 +334,7 @@ func adx(bars []store.MarketBar, period int) (float64, error) {
 
 	adxSeries := wilderAverage(dx, period)
 	if len(adxSeries) == 0 {
-		return 0, errs.Unavailable("at least %d bars are required", 2*period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", 2*period+1))
 	}
 	return adxSeries[len(adxSeries)-1], nil
 }
@@ -342,7 +343,7 @@ func adx(bars []store.MarketBar, period int) (float64, error) {
 // simple returns.
 func volatility(closes []float64, period int) (float64, error) {
 	if len(closes) < period+1 {
-		return 0, errs.Unavailable("at least %d bars are required", period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period+1))
 	}
 
 	returns := make([]float64, 0, len(closes)-1)
@@ -353,7 +354,7 @@ func volatility(closes []float64, period int) (float64, error) {
 		returns = append(returns, closes[i]/closes[i-1]-1)
 	}
 	if len(returns) < period {
-		return 0, errs.Unavailable("at least %d bars are required", period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period+1))
 	}
 	recent := returns[len(returns)-period:]
 	mean := average(recent)
@@ -371,7 +372,7 @@ func volatility(closes []float64, period int) (float64, error) {
 // volumes.
 func volumeRatio(bars []store.MarketBar, period int) (float64, error) {
 	if len(bars) < period {
-		return 0, errs.Unavailable("at least %d bars are required", period)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period))
 	}
 	volumes := make([]float64, 0, period)
 	for _, bar := range bars[len(bars)-period:] {
@@ -392,7 +393,7 @@ func volumeRatio(bars []store.MarketBar, period int) (float64, error) {
 func high52WeekDistance(bars []store.MarketBar) (float64, error) {
 	const period = 252
 	if len(bars) < period {
-		return 0, errs.Unavailable("at least %d bars are required", period)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period))
 	}
 	recent := bars[len(bars)-period:]
 	highest := recent[0].High
@@ -413,7 +414,7 @@ func high52WeekDistance(bars []store.MarketBar) (float64, error) {
 // ticker date does not shift the comparison window.
 func relativeStrength(bars []store.MarketBar, benchmark []store.MarketBar, period int) (float64, error) {
 	if len(bars) < period+1 || len(benchmark) < period+1 {
-		return 0, errs.Unavailable("at least %d bars are required for the ticker and benchmark", period+1)
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required for the ticker and benchmark", period+1))
 	}
 	end := bars[len(bars)-1]
 	start := bars[len(bars)-1-period]

@@ -221,14 +221,14 @@ func New(tools []Tool, recorder toolCallRecorder, audit auditWriter, cfg Config)
 	}
 	for _, tool := range tools {
 		if tool == nil {
-			return nil, fmt.Errorf("gateway: nil tool")
+			return nil, errs.Internal("gateway: nil tool")
 		}
 		name := strings.TrimSpace(tool.Name())
 		if name == "" {
-			return nil, fmt.Errorf("gateway: tool with empty name")
+			return nil, errs.Internal("gateway: tool with empty name")
 		}
 		if _, dup := g.tools[name]; dup {
-			return nil, fmt.Errorf("gateway: duplicate tool %q", name)
+			return nil, errs.Internal(fmt.Sprintf("gateway: duplicate tool %q", name))
 		}
 		g.tools[name] = tool
 	}
@@ -353,20 +353,23 @@ func statusForKind(kind string) string {
 // our own validation, and every other kind uses a fixed generic message so
 // raw downstream text can never leak to the model.
 func mapToolError(err error) (kind, message string) {
-	switch {
-	case errs.IsKind(err, errs.KindInvalid):
-		var classified *errs.Error
-		if errors.As(err, &classified) && classified.Message != "" {
+	classified, ok := errs.Classified(err)
+	if !ok {
+		return ErrKindInternal, "internal error"
+	}
+	switch classified.Kind {
+	case errs.KindInvalid:
+		if classified.Message != "" {
 			return ErrKindInvalid, classified.Message
 		}
 		return ErrKindInvalid, "invalid arguments"
-	case errs.IsKind(err, errs.KindNotFound):
+	case errs.KindNotFound:
 		return ErrKindNotFound, "not found"
-	case errs.IsKind(err, errs.KindUnavailable):
+	case errs.KindUnavailable:
 		return ErrKindUnavailable, "unavailable"
-	case errs.IsKind(err, errs.KindForbidden), errs.IsKind(err, errs.KindUnauthorized):
+	case errs.KindForbidden, errs.KindUnauthorized:
 		return ErrKindDenied, "denied"
-	case errs.IsKind(err, errs.KindConflict):
+	case errs.KindConflict:
 		return ErrKindInvalid, "invalid arguments"
 	default:
 		return ErrKindInternal, "internal error"

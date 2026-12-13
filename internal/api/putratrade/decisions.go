@@ -9,7 +9,6 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/decision"
@@ -78,7 +77,7 @@ type decisionListResponse struct {
 func (h decisionHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -89,7 +88,7 @@ func (h decisionHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 
 	detail, err := h.decisions.Evaluate(r.Context(), id, actorID)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -100,12 +99,12 @@ func (h decisionHandler) Evaluate(w http.ResponseWriter, r *http.Request) {
 func (h decisionHandler) List(w http.ResponseWriter, r *http.Request) {
 	from, err := optionalQueryDate(r, "from")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	to, err := optionalQueryDate(r, "to")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -113,7 +112,7 @@ func (h decisionHandler) List(w http.ResponseWriter, r *http.Request) {
 	if encoded := r.URL.Query().Get("cursor"); encoded != "" {
 		decoded, err := request.DecodeCursor(encoded)
 		if err != nil {
-			failure.Respond(w, err)
+			response.Error(w, err)
 			return
 		}
 		cursor = &store.Cursor{At: decoded.At, ID: decoded.ID}
@@ -127,7 +126,7 @@ func (h decisionHandler) List(w http.ResponseWriter, r *http.Request) {
 		Limit:  request.QueryInt(r, "limit", 20),
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
@@ -138,13 +137,13 @@ func (h decisionHandler) List(w http.ResponseWriter, r *http.Request) {
 func (h decisionHandler) Get(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 
 	detail, err := h.decisions.Decision(r.Context(), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 

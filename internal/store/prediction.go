@@ -161,7 +161,7 @@ func (s *Store) CreatePrediction(ctx context.Context, in CreatePredictionInput) 
 		return nil
 	})
 	if err != nil {
-		return Prediction{}, s.MapError(err)
+		return Prediction{}, err
 	}
 	return predictionRecord(out), nil
 }

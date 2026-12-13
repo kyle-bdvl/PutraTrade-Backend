@@ -12,7 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
-	"putra-trade/internal/api/failure"
+	"putra-trade/internal/api/response"
 	"putra-trade/internal/auth"
 	"putra-trade/internal/errs"
 	"putra-trade/internal/store"
@@ -121,12 +121,12 @@ func AuthMiddleware(m authManager) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := bearerToken(r)
 			if token == "" {
-				failure.Respond(w, errs.Unauthorized("missing bearer token"))
+				response.Error(w, errs.Unauthorized("missing bearer token"))
 				return
 			}
 			userID, err := m.ValidateToken(r.Context(), token)
 			if err != nil {
-				failure.Respond(w, err)
+				response.Error(w, err)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(WithUser(r.Context(), userID)))

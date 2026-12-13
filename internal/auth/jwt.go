@@ -11,6 +11,10 @@ import (
 	"putra-trade/internal/errs"
 )
 
+// errInvalidToken is returned for every token validation failure; the raw
+// parse error is deliberately not attached so no token detail leaks.
+var errInvalidToken = errs.Unauthorized("invalid token")
+
 // jwtTokenSigner implements tokenSigner with HMAC-signed JWT access tokens.
 type jwtTokenSigner struct {
 	secret string
@@ -46,17 +50,17 @@ func (s *jwtTokenSigner) Parse(ctx context.Context, tokenString string) (uuid.UU
 		return []byte(s.secret), nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil {
-		return uuid.Nil, errs.Unauthorized("invalid token")
+		return uuid.Nil, errInvalidToken
 	}
 
 	claims, ok := token.Claims.(*jwt.RegisteredClaims)
 	if !ok || claims.Subject == "" {
-		return uuid.Nil, errs.Unauthorized("invalid token")
+		return uuid.Nil, errInvalidToken
 	}
 
 	userID, err := uuid.Parse(claims.Subject)
 	if err != nil {
-		return uuid.Nil, errs.Unauthorized("invalid token")
+		return uuid.Nil, errInvalidToken
 	}
 	return userID, nil
 }

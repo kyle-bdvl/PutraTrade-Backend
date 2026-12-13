@@ -119,11 +119,31 @@ func TestManager_Register_Validation(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected validation error, got nil")
 	}
-	if kind, ok := errs.KindOf(err); !ok || kind != errs.KindInvalid {
-		t.Fatalf("expected invalid kind, got %v %v", kind, ok)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindInvalid {
+		t.Fatalf("expected invalid kind, got %v %v", c, ok)
 	}
 	if result.Token != "" {
 		t.Fatalf("expected empty token on validation failure, got %q", result.Token)
+	}
+}
+
+// TestManager_Register_ShortPasswordMessage pins the client-visible
+// message: it must tell the user the 8-character rule, not a generic
+// "invalid input".
+func TestManager_Register_ShortPasswordMessage(t *testing.T) {
+	manager := New(&mockAuthStore{}, &mockTokenSigner{})
+
+	_, err := manager.Register(nil, RegisterInput{
+		Email:       "kyle@example.com",
+		Password:    "short",
+		DisplayName: "Kyle",
+	})
+	c, ok := errs.Classified(err)
+	if !ok || c.Kind != errs.KindInvalid {
+		t.Fatalf("expected invalid kind, got %v %v", c, ok)
+	}
+	if c.Message != "password must be at least 8 characters long" {
+		t.Fatalf("client message = %q, want password length rule", c.Message)
 	}
 }
 
@@ -179,8 +199,8 @@ func TestManager_Login_InvalidCredentials(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected unauthorized error, got nil")
 	}
-	if kind, ok := errs.KindOf(err); !ok || kind != errs.KindUnauthorized {
-		t.Fatalf("expected unauthorized kind, got %v %v", kind, ok)
+	if c, ok := errs.Classified(err); !ok || c.Kind != errs.KindUnauthorized {
+		t.Fatalf("expected unauthorized kind, got %v %v", c, ok)
 	}
 	if result.Token != "" {
 		t.Fatalf("expected empty token on failed login, got %q", result.Token)

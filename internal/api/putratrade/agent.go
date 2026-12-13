@@ -3,6 +3,7 @@ package putratrade
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"putra-trade/internal/agent"
-	"putra-trade/internal/api/failure"
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
 	"putra-trade/internal/errs"
@@ -88,11 +88,14 @@ func decodeAgentJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return errs.Invalid("request body must be valid JSON")
+		return fmt.Errorf("%w: %w", errs.Invalid("request body must be valid JSON"), err)
 	}
 	// Reject trailing tokens after the first JSON value.
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return fmt.Errorf("%w: %w", errs.Invalid("request body must be a single JSON object"), err)
+		}
 		return errs.Invalid("request body must be a single JSON object")
 	}
 	return nil
@@ -171,7 +174,7 @@ type deletedSessionResponse struct {
 func (h agentHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 	var body createSessionRequest
 	if err := decodeAgentJSON(r, &body); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	session, err := h.agent.CreateSession(r.Context(), UserFrom(r.Context()), agent.CreateSessionInput{
@@ -179,7 +182,7 @@ func (h agentHandler) CreateSession(w http.ResponseWriter, r *http.Request) {
 		Ticker: body.Ticker,
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	response.JSON(w, http.StatusCreated, newChatSessionResponse(session))
@@ -190,7 +193,7 @@ func (h agentHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 	limit := request.QueryInt(r, "limit", 20)
 	sessions, err := h.agent.ListSessions(r.Context(), UserFrom(r.Context()), limit)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	items := make([]chatSessionResponse, 0, len(sessions))
@@ -204,12 +207,12 @@ func (h agentHandler) ListSessions(w http.ResponseWriter, r *http.Request) {
 func (h agentHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	session, err := h.agent.Session(r.Context(), UserFrom(r.Context()), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	response.JSON(w, http.StatusOK, newChatSessionResponse(session))
@@ -219,11 +222,11 @@ func (h agentHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 func (h agentHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	if err := h.agent.DeleteSession(r.Context(), UserFrom(r.Context()), id); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	response.JSON(w, http.StatusOK, deletedSessionResponse{ID: id, Deleted: true, Disclaimer: disclaimer})
@@ -233,12 +236,12 @@ func (h agentHandler) DeleteSession(w http.ResponseWriter, r *http.Request) {
 func (h agentHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	msgs, err := h.agent.Messages(r.Context(), UserFrom(r.Context()), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	items := make([]chatMessageResponse, 0, len(msgs))
@@ -252,17 +255,17 @@ func (h agentHandler) ListMessages(w http.ResponseWriter, r *http.Request) {
 func (h agentHandler) SendMessage(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	var body createMessageRequest
 	if err := decodeAgentJSON(r, &body); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	result, err := h.agent.SendMessage(r.Context(), id, UserFrom(r.Context()), body.Content)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	response.JSON(w, http.StatusCreated, newAgentMessageResponse(result))
@@ -272,7 +275,7 @@ func (h agentHandler) SendMessage(w http.ResponseWriter, r *http.Request) {
 func (h agentHandler) CreateExplanation(w http.ResponseWriter, r *http.Request) {
 	var body createExplanationRequest
 	if err := decodeAgentJSON(r, &body); err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	e, err := h.agent.Explain(r.Context(), UserFrom(r.Context()), agent.ExplainInput{
@@ -280,7 +283,7 @@ func (h agentHandler) CreateExplanation(w http.ResponseWriter, r *http.Request) 
 		DecisionID:   body.DecisionID,
 	})
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	response.JSON(w, http.StatusCreated, newExplanationResponse(e))
@@ -290,12 +293,12 @@ func (h agentHandler) CreateExplanation(w http.ResponseWriter, r *http.Request) 
 func (h agentHandler) GetExplanation(w http.ResponseWriter, r *http.Request) {
 	id, err := request.ID(r, "id")
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	e, err := h.agent.Explanation(r.Context(), UserFrom(r.Context()), id)
 	if err != nil {
-		failure.Respond(w, err)
+		response.Error(w, err)
 		return
 	}
 	response.JSON(w, http.StatusOK, newExplanationResponse(e))

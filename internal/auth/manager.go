@@ -13,6 +13,38 @@ import (
 	"putra-trade/internal/store"
 )
 
+var (
+	errEmailRequired       = errs.Invalid("email is required")
+	errDisplayNameRequired = errs.Invalid("display_name is required")
+	errPasswordTooShort    = errs.Invalid("password must be at least 8 characters long")
+	errPasswordRequired    = errs.Invalid("password is required")
+	errUnauthorized        = errs.Unauthorized("auth: invalid email or password")
+	errConflict            = errs.Conflict("auth: email already registered")
+	errNotFound            = errs.NotFound("auth user not found")
+	errInternal            = errs.Internal("auth: internal error")
+	errUnavailable         = errs.Unavailable("auth: failed to issue access token")
+)
+
+// isNotFound reports whether err is the store's not-found error or any other
+// classified not-found error in the chain.
+func isNotFound(err error) bool {
+	if errors.Is(err, store.ErrNotFound) {
+		return true
+	}
+	c, ok := errs.Classified(err)
+	return ok && c.Kind == errs.KindNotFound
+}
+
+// isConflict reports whether err is the store's conflict error or any other
+// classified conflict error in the chain.
+func isConflict(err error) bool {
+	if errors.Is(err, store.ErrConflict) {
+		return true
+	}
+	c, ok := errs.Classified(err)
+	return ok && c.Kind == errs.KindConflict
+}
+
 // authStore is the consumer-side persistence interface used by the auth
 // manager. It matches the store-facing auth methods (CreateUser, User,
 // UserByEmail) and is implemented by *store.Store.
@@ -67,7 +99,11 @@ func New(userStore authStore, signer tokenSigner) *Manager {
 
 // ValidateToken resolves the user ID from a raw bearer token.
 func (m *Manager) ValidateToken(ctx context.Context, tokenString string) (uuid.UUID, error) {
-	return m.signer.Parse(ctx, tokenString)
+	userID, err := m.signer.Parse(ctx, tokenString)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("validate token: %w", err)
+	}
+	return userID, nil
 }
 
 // Register creates a new user account and returns the session token.
@@ -77,23 +113,23 @@ func (m *Manager) Register(ctx context.Context, in RegisterInput) (AuthResult, e
 	password := strings.TrimSpace(in.Password)
 
 	if email == "" {
-		return AuthResult{}, fmt.Errorf("email is required: %w", errs.ErrInvalid)
+		return AuthResult{}, fmt.Errorf("register user: %w", errEmailRequired)
 	}
 	if displayName == "" {
-		return AuthResult{}, fmt.Errorf("display_name is required: %w", errs.ErrInvalid)
+		return AuthResult{}, fmt.Errorf("register user: %w", errDisplayNameRequired)
 	}
 	if len(password) < 8 {
-		return AuthResult{}, fmt.Errorf("password must be at least 8 characters long: %w", errs.ErrInvalid)
+		return AuthResult{}, fmt.Errorf("register user: %w", errPasswordTooShort)
 	}
 
 	existing, err := m.users.UserByEmail(ctx, email)
 	if err == nil {
-		return AuthResult{}, errs.Conflict("email %s is already registered", existing.Email)
+		return AuthResult{}, fmt.Errorf("register user: email %s is already registered: %w", existing.Email, errConflict)
 	}
 
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return AuthResult{}, errs.Internal("failed to hash password")
+		return AuthResult{}, fmt.Errorf("register user: hash password: %w: %w", errInternal, err)
 	}
 
 	user, err := m.users.CreateUser(ctx, store.CreateUserInput{
@@ -104,12 +140,18 @@ func (m *Manager) Register(ctx context.Context, in RegisterInput) (AuthResult, e
 		Role:            "user",
 	})
 	if err != nil {
-		return AuthResult{}, err
+		switch {
+		case isConflict(err):
+			return AuthResult{}, fmt.Errorf("register user: %w: %w", errConflict, err)
+		case isNotFound(err):
+			return AuthResult{}, fmt.Errorf("register user: %w: %w", errNotFound, err)
+		}
+		return AuthResult{}, fmt.Errorf("register user: %w", err)
 	}
 
 	token, err := m.signer.Sign(ctx, user.ID)
 	if err != nil {
-		return AuthResult{}, errs.Unavailable("failed to issue access token")
+		return AuthResult{}, fmt.Errorf("register user: issue access token: %w: %w", errUnavailable, err)
 	}
 
 	return AuthResult{User: user, Token: token}, nil
@@ -122,27 +164,27 @@ func (m *Manager) Login(ctx context.Context, in LoginInput) (AuthResult, error) 
 	password := strings.TrimSpace(in.Password)
 
 	if email == "" {
-		return AuthResult{}, fmt.Errorf("email is required: %w", errs.ErrInvalid)
+		return AuthResult{}, fmt.Errorf("login user: %w", errEmailRequired)
 	}
 	if password == "" {
-		return AuthResult{}, fmt.Errorf("password is required: %w", errs.ErrInvalid)
+		return AuthResult{}, fmt.Errorf("login user: %w", errPasswordRequired)
 	}
 
 	user, err := m.users.UserByEmail(ctx, email)
 	if err != nil {
-		if errors.Is(err, errs.ErrNotFound) {
-			return AuthResult{}, fmt.Errorf("invalid email or password: %w", errs.ErrUnauthorized)
+		if isNotFound(err) {
+			return AuthResult{}, fmt.Errorf("login user: %w: %w", errUnauthorized, err)
 		}
-		return AuthResult{}, err
+		return AuthResult{}, fmt.Errorf("login user: %w", err)
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
-		return AuthResult{}, fmt.Errorf("invalid email or password: %w", errs.ErrUnauthorized)
+		return AuthResult{}, fmt.Errorf("login user: %w: %w", errUnauthorized, err)
 	}
 
 	token, err := m.signer.Sign(ctx, user.ID)
 	if err != nil {
-		return AuthResult{}, errs.Unavailable("failed to issue access token")
+		return AuthResult{}, fmt.Errorf("login user: issue access token: %w: %w", errUnavailable, err)
 	}
 
 	return AuthResult{User: user, Token: token}, nil
@@ -152,7 +194,10 @@ func (m *Manager) Login(ctx context.Context, in LoginInput) (AuthResult, error) 
 func (m *Manager) Me(ctx context.Context, userID uuid.UUID) (store.User, error) {
 	user, err := m.users.User(ctx, userID)
 	if err != nil {
-		return store.User{}, err
+		if isNotFound(err) {
+			return store.User{}, fmt.Errorf("get user %s: %w: %w", userID, errNotFound, err)
+		}
+		return store.User{}, fmt.Errorf("get user %s: %w", userID, err)
 	}
 	return user, nil
 }
