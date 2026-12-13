@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/caarlos0/env/v11"
 )
 
 // Config is the application configuration. Nested sections are bound to
@@ -45,7 +44,7 @@ type AuthConfig struct {
 }
 
 type MLConfig struct {
-	Addr           string        `env:"APP_ML_ADDR" envDefault:"127.0.0.1:50051"`
+	Addr           string        `env:"APP_ML_ADDR" envDefault:"90.0.0.00.0.0:50051"`
 	TLS            bool          `env:"TLS"`
 	PredictTimeout time.Duration `env:"PREDICT_TIMEOUT" envDefault:"20s"`
 }
@@ -131,19 +130,148 @@ func Default() Config {
 	}
 }
 
-// Load reads the configuration from environment variables.
+// Load reads the configuration from the .env file (if present) and environment variables.
 func Load(path string) (Config, error) {
 	loadEnv(path)
 
 	c := Default()
 
-	if err := env.Parse(&c); err != nil {
-		return Config{}, errors.New("invalid environment config")
+	if v := os.Getenv("ENVIRONMENT"); v != "" {
+		c.Environment = v
 	}
 
+	// Server
+	if v := os.Getenv("APP_SERVER_ADDRESS"); v != "" {
+		c.Server.Address = v
+	}
+	if v := os.Getenv("APP_SERVER_SHUTDOWN_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Server.ShutdownTimeout = d
+		}
+	}
+	if v := os.Getenv("APP_SERVER_READ_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Server.ReadTimeout = d
+		}
+	}
+	if v := os.Getenv("APP_SERVER_WRITE_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Server.WriteTimeout = d
+		}
+	}
+
+	// Database
+	if v := os.Getenv("APP_DATABASE_DSN"); v != "" {
+		c.Database.DSN = v
+	}
 	if c.Database.DSN == "" {
 		if dsn := os.Getenv("GOOSE_DBSTRING"); dsn != "" {
 			c.Database.DSN = dsn
+		}
+	}
+
+	// Auth
+	if v := os.Getenv("APP_AUTH_JWT_SECRET"); v != "" {
+		c.Auth.JWTSecret = v
+	}
+	if v := os.Getenv("APP_AUTH_ACCESS_TTL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Auth.AccessTTL = d
+		}
+	}
+
+	// ML
+	if v := os.Getenv("APP_ML_ADDR"); v != "" {
+		c.ML.Addr = v
+	}
+	if v := os.Getenv("APP_ML_TLS"); v != "" {
+		if b, err := parseBool(v); err == nil {
+			c.ML.TLS = b
+		}
+	}
+	if v := os.Getenv("APP_ML_PREDICT_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.ML.PredictTimeout = d
+		}
+	}
+
+	// LLM
+	if v := os.Getenv("APP_LLM_PROVIDER"); v != "" {
+		c.LLM.Provider = v
+	}
+	if v := os.Getenv("APP_LLM_MODEL"); v != "" {
+		c.LLM.Model = v
+	}
+	if v := os.Getenv("APP_LLM_API_KEY"); v != "" {
+		c.LLM.APIKey = v
+	}
+	if v := os.Getenv("APP_LLM_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.LLM.Timeout = d
+		}
+	}
+	if v := os.Getenv("APP_LLM_MAX_TOOL_ITERATIONS"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.LLM.MaxToolIterations = n
+		}
+	}
+
+	// News
+	if v := os.Getenv("APP_NEWS_PROVIDER"); v != "" {
+		c.News.Provider = v
+	}
+	if v := os.Getenv("APP_NEWS_API_KEY"); v != "" {
+		c.News.APIKey = v
+	}
+
+	// Agent
+	if v := os.Getenv("APP_AGENT_TOOL_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Agent.ToolTimeout = d
+		}
+	}
+	if v := os.Getenv("APP_AGENT_TOOL_RESULT_MAX_BYTES"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.Agent.ToolResultMaxBytes = n
+		}
+	}
+	if v := os.Getenv("APP_AGENT_MAX_USER_MESSAGE_CHARS"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.Agent.MaxUserMessageChars = n
+		}
+	}
+
+	// Decision
+	if v := os.Getenv("APP_DECISION_PREDICTION_MAX_AGE_DAYS"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.Decision.PredictionMaxAgeDays = n
+		}
+	}
+	if v := os.Getenv("APP_DECISION_DEFAULT_MIN_CONFIDENCE"); v != "" {
+		if f, err := parseFloat(v); err == nil {
+			c.Decision.DefaultMinConfidence = f
+		}
+	}
+
+	// Rate limits
+	if v := os.Getenv("APP_RATE_LIMIT_PREDICTION_PER_MIN"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.RateLimit.PredictionPerMin = n
+		}
+	}
+	if v := os.Getenv("APP_RATE_LIMIT_PREDICTION_BURST"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.RateLimit.PredictionBurst = n
+		}
+	}
+	if v := os.Getenv("APP_RATE_LIMIT_AGENT_PER_MIN"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.RateLimit.AgentPerMin = n
+		}
+	}
+	if v := os.Getenv("APP_RATE_LIMIT_AGENT_BURST"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.RateLimit.AgentBurst = n
 		}
 	}
 
@@ -227,4 +355,31 @@ func loadEnv(path string) {
 			}
 		}
 	}
+}
+
+func parseBool(v string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "y", "on":
+		return true, nil
+	case "0", "false", "no", "n", "off":
+		return false, nil
+	default:
+		return strconv.ParseBool(v)
+	}
+}
+
+func parseInt(v string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func parseFloat(v string) (float64, error) {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil {
+		return 0, err
+	}
+	return f, nil
 }
