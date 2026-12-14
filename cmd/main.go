@@ -18,6 +18,7 @@ import (
 func main() {
 	// main is the boundary that ends startup: the error is logged here,
 	// once. Everything below only wraps with %w and returns.
+	fmt.Println("Server Started")
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

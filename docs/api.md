@@ -36,7 +36,7 @@ UPDATE users SET role = 'admin' WHERE lower(email) = lower('your-email@example.c
 Per-user rate limits are applied inside the JWT auth group:
 
 - `POST /api/v1/predictions`
-- All `/api/v1/agent/*` endpoints
+- `POST /api/v1/agent/stock-news`
 
 All other endpoints are not wrapped by these limiters.
 
@@ -111,14 +111,7 @@ All errors return:
 | Action Logs | `GET` | `/api/v1/action-logs/{id}` | Bearer | No |
 | Glossary | `GET` | `/api/v1/glossary` | Bearer | No |
 | Glossary | `GET` | `/api/v1/glossary/{key}` | Bearer | No |
-| Agent | `POST` | `/api/v1/agent/sessions` | Bearer | Yes |
-| Agent | `GET` | `/api/v1/agent/sessions` | Bearer | Yes |
-| Agent | `GET` | `/api/v1/agent/sessions/{id}` | Bearer | Yes |
-| Agent | `DELETE` | `/api/v1/agent/sessions/{id}` | Bearer | Yes |
-| Agent | `GET` | `/api/v1/agent/sessions/{id}/messages` | Bearer | Yes |
-| Agent | `POST` | `/api/v1/agent/sessions/{id}/messages` | Bearer | Yes |
-| Agent | `POST` | `/api/v1/agent/explanations` | Bearer | Yes |
-| Agent | `GET` | `/api/v1/agent/explanations/{id}` | Bearer | Yes |
+| Agent | `POST` | `/api/v1/agent/stock-news` | Bearer | Yes |
 
 ---
 
@@ -428,98 +421,61 @@ Bearer required. Returns a single glossary term by key.
 
 ---
 
-## 10. Agent
+## 10. Agent (stock news)
 
-All `/api/v1/agent/*` endpoints require a Bearer token and are **rate-limited**.
-All `POST` endpoints under `/api/v1/agent/*` use strict JSON decoding (`DisallowUnknownFields`) â€” extra/unknown fields are rejected. Responses include an educational `disclaimer` string.
+The agent has exactly one job: given a company (name/ticker label as passed
+by the frontend) and a calendar day in Malaysia time, return that day's news
+headlines with sentiment. The LLM's only tool is `get_stock_news`; it does
+not call predictions or any other API — the frontend calls those itself.
 
-### `POST /api/v1/agent/sessions`
-Creates a chat session (`201 Created`).
+`POST /api/v1/agent/stock-news` requires a Bearer token and is
+**rate-limited**. Strict JSON decoding (`DisallowUnknownFields`) — unknown
+fields are rejected. Responses include an educational `disclaimer` string.
 
-**Request Body:**
-```json
-{
-  "title": "0097.KL Analysis",
-  "ticker": "0097.KL"
-}
-```
-- `ticker` is optional (`null` or omitted).
+### `POST /api/v1/agent/stock-news`
 
-**Response `data`:** `ChatSession` (`id`, `user_id`, `title`, `instrument_id`, `created_at`, `updated_at`).
-
-### `GET /api/v1/agent/sessions`
-Lists the current user's chat sessions (`200 OK`).
-
-**Query Params:**
-- `limit` (optional integer, default `20`)
-
-**Response `data`:** `{ "items": [ChatSession], "disclaimer": "..." }`
-
-### `GET /api/v1/agent/sessions/{id}`
-Returns a single chat session (`200 OK`).
-
-### `DELETE /api/v1/agent/sessions/{id}`
-Deletes a chat session (`200 OK`).
-
-**Response `data`:** `{ "id": "uuid", "deleted": true, "disclaimer": "..." }`
-
-### `GET /api/v1/agent/sessions/{id}/messages`
-Lists messages in a chat session (`200 OK`).
-
-**Response `data`:** `{ "items": [{ "id", "role", "content", "created_at" }], "disclaimer": "..." }`
-
-### `POST /api/v1/agent/sessions/{id}/messages`
-Sends a user message to the agent and returns the assistant reply with evidence and tool call metadata (`201 Created`).
+Returns the sentiment analysis for one company+date (`200 OK`). Results are
+cached per (company, date): a cache hit returns `"cached": true` and makes
+**no LLM call**; only a cache miss runs the tool loop (then caches).
 
 **Request Body:**
+
 ```json
 {
-  "content": "Explain the latest prediction for 0097.KL"
+  "company": "Maybank",
+  "date": "2026-12-14"
 }
 ```
+
+- `company` (required, or send it as `ticker`): company name as commonly
+  reported, e.g. `"Maybank"`, `"Tenaga Nasional"`, `"CIMB"`.
+- `date` (required): calendar day `YYYY-MM-DD`, Malaysia time (UTC+8).
 
 **Response `data`:**
+
 ```json
 {
-  "message": {
-    "id": "uuid",
-    "role": "assistant",
-    "content": "...",
-    "created_at": "2026-12-10T00:00:00Z"
-  },
-  "evidence": [
+  "company": "Maybank",
+  "date": "2026-12-14",
+  "headlines": [
     {
-      "kind": "...",
-      "type": "...",
-      "id": "...",
-      "as_of": "2026-12-10T00:00:00Z"
+      "title": "...",
+      "source": "...",
+      "url": "...",
+      "sentiment": "positive"
     }
   ],
-  "tool_calls": [
-    {
-      "name": "...",
-      "status": "..."
-    }
-  ],
+  "overall_sentiment": "positive",
+  "summary": "...",
+  "cached": false,
   "disclaimer": "..."
 }
 ```
 
-### `POST /api/v1/agent/explanations`
-Generates and stores an explanation for a prediction and/or decision (`201 Created`).
-
-**Request Body:**
-```json
-{
-  "prediction_id": "uuid",
-  "decision_id": null
-}
-```
-
-**Response `data`:** `Explanation` (`id`, `prediction_id`, `decision_id`, `body`, `evidence`, `llm_provider`, `llm_model`, `prompt_version`, `created_at`, `disclaimer`).
-
-### `GET /api/v1/agent/explanations/{id}`
-Returns a stored explanation (`200 OK`).
+- At most 15 headlines, only ones the `get_stock_news` tool returned.
+- No headlines that day: `"headlines": []`, `"overall_sentiment": "neutral"`,
+  and a summary saying none were found.
+- `503` when no inference endpoint is configured and the result is not cached.
 
 ---
 

@@ -53,7 +53,8 @@ gRPC, or LLM-provider text never reaches clients.
   host port **5433**
 - The Python ML gRPC server on `:50051` (`proto/shipment.proto` — the Go
   client only; the server is a separate repo)
-- Optional: an LLM API key (Gemini default, or DeepSeek) for `/agent/*`
+- Optional: an LLM API key for `POST /agent/stock-news` (any
+  OpenAI-compatible Chat Completions endpoint — `pkg/inference`)
 - Optional: `goose` for migrations (see below)
 
 ## Configuration
@@ -78,22 +79,20 @@ Do not hand the server a YAML config — it will not be read.
 | `APP_SERVER_READ_TIMEOUT` / `APP_SERVER_WRITE_TIMEOUT` | `15s` / `60s` | |
 | `APP_DATABASE_DSN` | *(required)* | e.g. `postgres://postgres:<password>@localhost:5433/putratrade?sslmode=disable` |
 | `APP_AUTH_JWT_SECRET` | | HS256 signing secret |
+| `APP_AUTH_ACCESS_TTL` | `24h` | access-token lifetime (dev `.env` sets `168h`) |
 | `APP_AUTH_ACCESS_TTL` | `24h` | |
 | `APP_ML_ADDR` | `ml-server:50051` | external Python ML server |
 | `APP_ML_TLS` | `false` | |
 | `APP_ML_PREDICT_TIMEOUT` | `20s` | |
-| `APP_LLM_PROVIDER` | `gemini` | or `deepseek` |
-| `APP_LLM_MODEL` / `APP_LLM_API_KEY` | | empty key ⇒ `/agent/*` returns 503 |
-| `APP_LLM_TIMEOUT` / `APP_LLM_MAX_TOOL_ITERATIONS` | `45s` / `6` | |
+| `APP_INFERENCE_BASE_URL` | | Chat Completions API base, e.g. `https://generativelanguage.googleapis.com/v1beta/openai` or `https://api.deepseek.com/v1` (legacy `APP_LLM_PROVIDER=gemini\|deepseek` still maps to these) |
+| `APP_INFERENCE_MODEL` / `APP_INFERENCE_API_KEY` | | empty base URL ⇒ `POST /agent/stock-news` returns 503 on a cache miss (legacy `APP_LLM_MODEL`/`APP_LLM_API_KEY` honoured) |
+| `APP_INFERENCE_TIMEOUT` / `APP_INFERENCE_MAX_TOOL_ITERATIONS` | `45s` / `6` | stock-news tool loop bounds |
 | `APP_NEWS_PROVIDER` | `noop` | `[OPEN] #5`, see Limitations |
 | `APP_NEWS_API_KEY` | | |
-| `APP_AGENT_TOOL_TIMEOUT` | `10s` | per-tool timeout |
-| `APP_AGENT_TOOL_RESULT_MAX_BYTES` | `16384` | tool result cap |
-| `APP_AGENT_MAX_USER_MESSAGE_CHARS` | `2000` | |
 | `APP_DECISION_PREDICTION_MAX_AGE_DAYS` | `3` | freshness rule |
 | `APP_DECISION_DEFAULT_MIN_CONFIDENCE` | `0.5` | fallback threshold |
 | `APP_RATE_LIMIT_PREDICTION_PER_MIN` / `..._BURST` | `10` / `5` | strict limit on `POST /predictions` |
-| `APP_RATE_LIMIT_AGENT_PER_MIN` / `..._BURST` | `30` / `10` | strict limit on all `/agent/*` |
+| `APP_RATE_LIMIT_STOCK_NEWS_PER_MIN` / `..._BURST` | `30` / `10` | strict limit on `POST /agent/stock-news` (legacy `APP_RATE_LIMIT_AGENT_*` honoured) |
 
 Example (PowerShell) — everything is in `.env`, just run it:
 
@@ -183,10 +182,12 @@ curl -s -X POST localhost:8080/api/v1/predictions -H "Authorization: Bearer $TOK
 # 4. Decision: POST an evaluation for a prediction id (returns 201, status proposed)
 curl -s -X POST localhost:8080/api/v1/predictions/<prediction-id>/decisions -H "Authorization: Bearer $TOKEN"
 
-# 5. Agent session + message (LLM key required; tool-guarded, disclaimer included)
-curl -s -X POST localhost:8080/api/v1/agent/sessions -H "Authorization: Bearer $TOKEN" -d '{"title":"Maybank?"}'
-curl -s -X POST localhost:8080/api/v1/agent/sessions/<session-id>/messages \
-  -H "Authorization: Bearer $TOKEN" -d '{"content":"Why did the model predict UP?"}'
+# 5. Stock-news sentiment for one company+day (the only LLM flow; the
+#    get_stock_news tool fetches that day's headlines. A cached (company,
+#    date) result is returned with "cached":true and no LLM call is made.
+#    Predictions are a separate API above — the frontend combines them.)
+curl -s -X POST localhost:8080/api/v1/agent/stock-news -H "Authorization: Bearer $TOKEN" \
+  -d '{"company":"Maybank","date":"2026-12-14"}'
 ```
 
 ## Docker / compose
@@ -220,9 +221,8 @@ deleted; run compose only through `development/dev.sh`.
 | 3 | Decisions | Rule engine v1; decisions are `proposed` only, no-op executor — nothing executes trades |
 | 4 | YTL model | Not seeded (only Maybank/ViTrox serving targets); confirm deployed model before enabling |
 | 5 | News provider | `noop` default (fixture available) behind `newsProvider`; news returns empty until a real provider is wired |
-| 6 | LLM provider | Config switch (`gemini`/`deepseek`); adapters verified with `httptest` only — **not live-API tested** |
-| — | Rate limiting | In-memory per-user token buckets (10/min burst 5 on `POST /predictions`; 30/min burst 10 on `/agent/*`); single-instance only, resets on restart |
-| — | Session tool cap | In-memory per-session cap (50) in the gateway; same single-instance caveat |
+| 6 | LLM provider | One OpenAI-compatible Chat Completions endpoint (`pkg/inference`); verified with `httptest` only — **not live-API tested**; `json_schema` strict-mode support varies by provider |
+| — | Rate limiting | In-memory per-user token buckets (10/min burst 5 on `POST /predictions`; 30/min burst 10 on `POST /agent/stock-news`); single-instance only, resets on restart |
 | — | Concurrency | `POST /predictions` concurrency is guarded by the `(model_id, as_of_date)` unique constraint + fetch-on-conflict; a formal load test is out of scope without infra |
 
 ## Layout
@@ -238,8 +238,9 @@ internal/api/putratrade/  versioned handlers + DTOs
 internal/api/{request,response,failure}/  shared HTTP helpers
 internal/store/      sqlc/pgx persistence (Layer 3/4 boundary)
 internal/<domain>/   managers (auth, instrument, model, prediction,
-                     decision, news, auditlog, agent/gateway, glossary)
+                     decision, news, auditlog, stocknews, glossary)
 internal/mlclient/   gRPC client to the Python ML server
-internal/llm/        Gemini/DeepSeek adapters + Noop
+pkg/inference/       Chat Completions client + tool-calling loop (all LLM
+                     code except the get_stock_news tool, in stocknews)
 internal/features/   Go-side feature builder for the ML server
 ```

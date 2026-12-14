@@ -1,14 +1,10 @@
 package api
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
 
-	"putra-trade/internal/agent"
-	"putra-trade/internal/agent/gateway"
 	"putra-trade/internal/api/putratrade"
 	"putra-trade/internal/auditlog"
 	"putra-trade/internal/auth"
@@ -16,23 +12,20 @@ import (
 	"putra-trade/internal/features"
 	"putra-trade/internal/glossary"
 	"putra-trade/internal/instrument"
-	"putra-trade/internal/llm"
 	"putra-trade/internal/marketsrc"
 	"putra-trade/internal/model"
 	"putra-trade/internal/news"
 	"putra-trade/internal/newsfeed"
 	"putra-trade/internal/prediction"
+	"putra-trade/internal/stocknews"
+	"putra-trade/pkg/inference"
 )
 
-// agentToolGateway is the gateway surface the agent manager consumes; it
-// matches agent's unexported toolGateway interface structurally.
-type agentToolGateway interface {
-	Specs() []gateway.Spec
-	Execute(ctx context.Context, call gateway.CallContext, name string, args json.RawMessage) (gateway.Result, error)
-}
-
 // newRouter builds the HTTP router with the shared middleware chain, the health
-// endpoints and the versioned PutraTrade routes.
+// endpoints and the versioned PutraTrade routes. Each manager is wired
+// independently: the stock-news agent (the only LLM flow) does not depend on
+// predictions, instruments or any other API — the frontend calls those
+// itself and builds its own prompt.
 func newRouter(s *Server) http.Handler {
 	r := chi.NewRouter()
 
@@ -57,47 +50,25 @@ func newRouter(s *Server) http.Handler {
 	})
 	newsMgr := news.New(s.store, newsfeed.New(s.config.News), news.Config{})
 
-	// Phase 7 tool gateway: all 11 read-only tools wired from the manager
-	// interfaces above, recorded through the store and audited through the
-	// auditlog manager. Phase 8's agent manager consumes the gateway.
-	gw, err := gateway.NewDefault(gateway.Deps{
-		Instruments: instruments,
-		Models:      models,
-		Predictions: predictions,
-		Decisions:   decisions,
-		AuditLogs:   auditLogs,
-		News:        newsMgr,
-		Glossary:    glossaryMgr,
-		Recorder:    s.store,
-		Audit:       auditLogs,
-	}, gateway.Config{Timeout: s.config.Agent.ToolTimeout, MaxBytes: s.config.Agent.ToolResultMaxBytes})
-	if err != nil {
-		s.logger.Error("failed to build tool gateway", "error", err)
-	} else {
-		s.gateway = gw
-	}
+	// The only LLM wiring: the Chat Completions client in pkg/inference
+	// plus the stock-news manager, whose sole tool is get_stock_news.
+	// A cache hit in the store skips the LLM entirely.
+	inferenceClient := inference.NewClient(s.config.Inference.BaseURL, s.config.Inference.APIKey, nil)
+	stockNewsMgr := stocknews.New(s.store, inferenceClient, stocknews.Config{
+		Model:         s.config.Inference.Model,
+		Timeout:       s.config.Inference.Timeout,
+		MaxIterations: s.config.Inference.MaxToolIterations,
+	})
 
-	// Phase 8 agent: LLM provider switch + manager over the gateway. A nil
-	// gateway degrades to no tools (explicit nil interface, not typed nil).
-	var toolGW agentToolGateway
-	if gw != nil {
-		toolGW = gw
-	}
-	agentMgr := agent.New(s.store, llm.New(s.config.LLM), toolGW, auditLogs, predictions, decisions, newsMgr, instruments,
-		agent.Config{
-			MaxIterations:       s.config.LLM.MaxToolIterations,
-			MaxUserMessageChars: s.config.Agent.MaxUserMessageChars,
-		})
-
-	// Phase 9 strict per-user rate limits (SKILL 8.2): POST /predictions and
-	// all /agent/* routes, applied inside the JWT auth group.
+	// Strict per-user rate limits (SKILL 8.2): POST /predictions and
+	// POST /agent/stock-news, applied inside the JWT auth group.
 	predictionLimiter := NewRateLimiter(
 		s.config.RateLimit.PredictionPerMin,
 		s.config.RateLimit.PredictionBurst,
 	)
-	agentLimiter := NewRateLimiter(
-		s.config.RateLimit.AgentPerMin,
-		s.config.RateLimit.AgentBurst,
+	stockNewsLimiter := NewRateLimiter(
+		s.config.RateLimit.StockNewsPerMin,
+		s.config.RateLimit.StockNewsBurst,
 	)
 
 	putratrade.RegisterXRoutes(r, putratrade.Deps{
@@ -109,9 +80,9 @@ func newRouter(s *Server) http.Handler {
 		AuditLogs:                 auditLogs,
 		Decisions:                 decisions,
 		News:                      newsMgr,
-		Agent:                     agentMgr,
+		StockNews:                 stockNewsMgr,
 		CreatePredictionRateLimit: predictionLimiter.Middleware,
-		AgentRateLimit:            agentLimiter.Middleware,
+		StockNewsRateLimit:        stockNewsLimiter.Middleware,
 	})
 
 	return r

@@ -20,9 +20,8 @@ type Config struct {
 	Database  DatabaseConfig  `envPrefix:"APP_DATABASE_"`
 	Auth      AuthConfig      `envPrefix:"APP_AUTH_"`
 	ML        MLConfig        `envPrefix:"APP_ML_"`
-	LLM       LLMConfig       `envPrefix:"APP_LLM_"`
+	Inference InferenceConfig `envPrefix:"APP_INFERENCE_"`
 	News      NewsConfig      `envPrefix:"APP_NEWS_"`
-	Agent     AgentConfig     `envPrefix:"APP_AGENT_"`
 	Decision  DecisionConfig  `envPrefix:"APP_DECISION_"`
 	RateLimit RateLimitConfig `envPrefix:"APP_RATE_LIMIT_"`
 }
@@ -49,10 +48,14 @@ type MLConfig struct {
 	PredictTimeout time.Duration `env:"PREDICT_TIMEOUT" envDefault:"20s"`
 }
 
-type LLMConfig struct {
-	Provider          string        `env:"PROVIDER" envDefault:"gemini"`
-	Model             string        `env:"MODEL" envDefault:""`
-	APIKey            string        `env:"API_KEY" envDefault:""`
+// InferenceConfig holds the OpenAI-compatible Chat Completions endpoint
+// (pkg/inference) used for the stock-news tool loop. BaseURL is the API
+// base (e.g. https://generativelanguage.googleapis.com/v1beta/openai,
+// https://api.deepseek.com/v1); /chat/completions is appended by the client.
+type InferenceConfig struct {
+	BaseURL           string        `env:"APP_LLM_BASE_URL" envDefault:""`
+	APIKey            string        `env:"APP_LLM_API_KEY" envDefault:""`
+	Model             string        `env:"APP_LLM_MODEL" envDefault:""`
 	Timeout           time.Duration `env:"TIMEOUT" envDefault:"45s"`
 	MaxToolIterations int           `env:"MAX_TOOL_ITERATIONS" envDefault:"6"`
 }
@@ -62,20 +65,14 @@ type NewsConfig struct {
 	APIKey   string `env:"API_KEY" envDefault:""`
 }
 
-type AgentConfig struct {
-	ToolTimeout         time.Duration `env:"TOOL_TIMEOUT" envDefault:"10s"`
-	ToolResultMaxBytes  int           `env:"TOOL_RESULT_MAX_BYTES" envDefault:"16384"`
-	MaxUserMessageChars int           `env:"MAX_USER_MESSAGE_CHARS" envDefault:"2000"`
-}
-
 // RateLimitConfig holds the per-user token-bucket limits applied strictly to
-// POST /predictions and to all /agent/* routes (SKILL 8.2, 12). Values are
-// requests per minute plus an allowed burst.
+// POST /predictions and to POST /agent/stock-news. Values are requests per
+// minute plus an allowed burst.
 type RateLimitConfig struct {
 	PredictionPerMin int `env:"PREDICTION_PER_MIN" envDefault:"10"`
 	PredictionBurst  int `env:"PREDICTION_BURST" envDefault:"5"`
-	AgentPerMin      int `env:"AGENT_PER_MIN" envDefault:"30"`
-	AgentBurst       int `env:"AGENT_BURST" envDefault:"10"`
+	StockNewsPerMin  int `env:"STOCK_NEWS_PER_MIN" envDefault:"30"`
+	StockNewsBurst   int `env:"STOCK_NEWS_BURST" envDefault:"10"`
 }
 
 type DecisionConfig struct {
@@ -104,18 +101,12 @@ func Default() Config {
 			Addr:           "ml-server:50051",
 			PredictTimeout: 20 * time.Second,
 		},
-		LLM: LLMConfig{
-			Provider:          "gemini",
+		Inference: InferenceConfig{
 			Timeout:           45 * time.Second,
 			MaxToolIterations: 6,
 		},
 		News: NewsConfig{
 			Provider: "noop",
-		},
-		Agent: AgentConfig{
-			ToolTimeout:         10 * time.Second,
-			ToolResultMaxBytes:  16384,
-			MaxUserMessageChars: 2000,
 		},
 		Decision: DecisionConfig{
 			PredictionMaxAgeDays: 3,
@@ -124,8 +115,8 @@ func Default() Config {
 		RateLimit: RateLimitConfig{
 			PredictionPerMin: 10,
 			PredictionBurst:  5,
-			AgentPerMin:      30,
-			AgentBurst:       10,
+			StockNewsPerMin:  30,
+			StockNewsBurst:   10,
 		},
 	}
 }
@@ -195,24 +186,48 @@ func Load(path string) (Config, error) {
 		}
 	}
 
-	// LLM
-	if v := os.Getenv("APP_LLM_PROVIDER"); v != "" {
-		c.LLM.Provider = v
+	// Inference (Chat Completions). Legacy APP_LLM_* variables are still
+	// honoured as fallbacks so existing .env files keep working: the old
+	// provider name maps to its OpenAI-compatible base URL.
+	if v := os.Getenv("APP_INFERENCE_BASE_URL"); v != "" {
+		c.Inference.BaseURL = v
 	}
-	if v := os.Getenv("APP_LLM_MODEL"); v != "" {
-		c.LLM.Model = v
-	}
-	if v := os.Getenv("APP_LLM_API_KEY"); v != "" {
-		c.LLM.APIKey = v
-	}
-	if v := os.Getenv("APP_LLM_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			c.LLM.Timeout = d
+	if c.Inference.BaseURL == "" {
+		switch strings.ToLower(strings.TrimSpace(os.Getenv("APP_LLM_PROVIDER"))) {
+		case "gemini":
+			c.Inference.BaseURL = "https://generativelanguage.googleapis.com/v1beta/openai"
+		case "deepseek":
+			c.Inference.BaseURL = "https://api.deepseek.com/v1"
+		case "openai":
+			c.Inference.BaseURL = "https://api.openai.com/v1"
 		}
 	}
-	if v := os.Getenv("APP_LLM_MAX_TOOL_ITERATIONS"); v != "" {
+	if v := os.Getenv("APP_INFERENCE_API_KEY"); v != "" {
+		c.Inference.APIKey = v
+	} else if v := os.Getenv("APP_LLM_API_KEY"); v != "" {
+		c.Inference.APIKey = v
+	}
+	if v := os.Getenv("APP_INFERENCE_MODEL"); v != "" {
+		c.Inference.Model = v
+	} else if v := os.Getenv("APP_LLM_MODEL"); v != "" {
+		c.Inference.Model = v
+	}
+	if v := os.Getenv("APP_INFERENCE_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Inference.Timeout = d
+		}
+	} else if v := os.Getenv("APP_LLM_TIMEOUT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			c.Inference.Timeout = d
+		}
+	}
+	if v := os.Getenv("APP_INFERENCE_MAX_TOOL_ITERATIONS"); v != "" {
 		if n, err := parseInt(v); err == nil {
-			c.LLM.MaxToolIterations = n
+			c.Inference.MaxToolIterations = n
+		}
+	} else if v := os.Getenv("APP_LLM_MAX_TOOL_ITERATIONS"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.Inference.MaxToolIterations = n
 		}
 	}
 
@@ -222,23 +237,6 @@ func Load(path string) (Config, error) {
 	}
 	if v := os.Getenv("APP_NEWS_API_KEY"); v != "" {
 		c.News.APIKey = v
-	}
-
-	// Agent
-	if v := os.Getenv("APP_AGENT_TOOL_TIMEOUT"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			c.Agent.ToolTimeout = d
-		}
-	}
-	if v := os.Getenv("APP_AGENT_TOOL_RESULT_MAX_BYTES"); v != "" {
-		if n, err := parseInt(v); err == nil {
-			c.Agent.ToolResultMaxBytes = n
-		}
-	}
-	if v := os.Getenv("APP_AGENT_MAX_USER_MESSAGE_CHARS"); v != "" {
-		if n, err := parseInt(v); err == nil {
-			c.Agent.MaxUserMessageChars = n
-		}
 	}
 
 	// Decision
@@ -264,14 +262,23 @@ func Load(path string) (Config, error) {
 			c.RateLimit.PredictionBurst = n
 		}
 	}
-	if v := os.Getenv("APP_RATE_LIMIT_AGENT_PER_MIN"); v != "" {
+	// Legacy APP_RATE_LIMIT_AGENT_* names are honoured as fallbacks.
+	if v := os.Getenv("APP_RATE_LIMIT_STOCK_NEWS_PER_MIN"); v != "" {
 		if n, err := parseInt(v); err == nil {
-			c.RateLimit.AgentPerMin = n
+			c.RateLimit.StockNewsPerMin = n
+		}
+	} else if v := os.Getenv("APP_RATE_LIMIT_AGENT_PER_MIN"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.RateLimit.StockNewsPerMin = n
 		}
 	}
-	if v := os.Getenv("APP_RATE_LIMIT_AGENT_BURST"); v != "" {
+	if v := os.Getenv("APP_RATE_LIMIT_STOCK_NEWS_BURST"); v != "" {
 		if n, err := parseInt(v); err == nil {
-			c.RateLimit.AgentBurst = n
+			c.RateLimit.StockNewsBurst = n
+		}
+	} else if v := os.Getenv("APP_RATE_LIMIT_AGENT_BURST"); v != "" {
+		if n, err := parseInt(v); err == nil {
+			c.RateLimit.StockNewsBurst = n
 		}
 	}
 
@@ -300,8 +307,8 @@ func (c Config) Validate() error {
 
 	check("ratelimit.prediction_per_min", c.RateLimit.PredictionPerMin > 0)
 	check("ratelimit.prediction_burst", c.RateLimit.PredictionBurst > 0)
-	check("ratelimit.agent_per_min", c.RateLimit.AgentPerMin > 0)
-	check("ratelimit.agent_burst", c.RateLimit.AgentBurst > 0)
+	check("ratelimit.stock_news_per_min", c.RateLimit.StockNewsPerMin > 0)
+	check("ratelimit.stock_news_burst", c.RateLimit.StockNewsBurst > 0)
 
 	return errors.Join(invalid...)
 }

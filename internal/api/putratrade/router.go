@@ -28,14 +28,14 @@ type Deps struct {
 	AuditLogs   auditLogManager
 	Decisions   decisionManager
 	News        newsManager
-	Agent       agentManager
+	StockNews   stockNewsManager
 
 	// CreatePredictionRateLimit, when non-nil, wraps POST /predictions only
-	// (strict per-user limit, SKILL 8.2). AgentRateLimit, when non-nil,
-	// wraps all /agent/* routes. Both are applied inside the JWT auth group
+	// (strict per-user limit, SKILL 8.2). StockNewsRateLimit, when non-nil,
+	// wraps POST /agent/stock-news. Both are applied inside the JWT auth group
 	// so the authenticated user is known to the limiter.
 	CreatePredictionRateLimit func(http.Handler) http.Handler
-	AgentRateLimit            func(http.Handler) http.Handler
+	StockNewsRateLimit        func(http.Handler) http.Handler
 }
 
 // authManager is the unexported consumer-side interface for the auth manager.
@@ -98,7 +98,7 @@ func RegisterXRoutes(r chi.Router, deps Deps) {
 		RegisterActionLogRoutes(r, deps.AuditLogs)
 		RegisterDecisionRoutes(r, deps.Decisions)
 		RegisterNewsRoutes(r, deps.News)
-		RegisterAgentRoutes(r, deps.Agent, deps.AgentRateLimit)
+		RegisterStockNewsRoutes(r, deps.StockNews, deps.StockNewsRateLimit)
 		r.Get("/glossary", glossaryHandler.List)
 		r.Get("/glossary/{key}", glossaryHandler.GetTerm)
 	})
@@ -134,17 +134,20 @@ func AuthMiddleware(m authManager) func(http.Handler) http.Handler {
 	}
 }
 
-// bearerToken extracts the bearer token from the Authorization header.
+// bearerToken extracts the token from the Authorization header. It accepts
+// the header however it was pasted into a client: "Bearer <token>", a doubled
+// "Bearer Bearer <token>" (pasting the full header value into Postman's Bearer
+// Token field, which adds its own prefix), or the raw token with no scheme.
 func bearerToken(r *http.Request) string {
-	header := r.Header.Get("Authorization")
-	if header == "" {
-		return ""
+	header := strings.TrimSpace(r.Header.Get("Authorization"))
+	for {
+		parts := strings.SplitN(header, " ", 2)
+		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+			break
+		}
+		header = strings.TrimSpace(parts[1])
 	}
-	parts := strings.SplitN(header, " ", 2)
-	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-		return ""
-	}
-	return strings.TrimSpace(parts[1])
+	return header
 }
 
 // userContextKey is the context key type used for the authenticated user ID.

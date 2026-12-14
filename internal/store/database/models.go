@@ -26,45 +26,6 @@ type ActionLog struct {
 	OutputSnapshot json.RawMessage `json:"output_snapshot"`
 }
 
-type AgentToolCall struct {
-	ID           uuid.UUID       `json:"id"`
-	SessionID    uuid.UUID       `json:"session_id"`
-	MessageID    pgtype.UUID     `json:"message_id"`
-	ToolName     string          `json:"tool_name"`
-	Arguments    json.RawMessage `json:"arguments"`
-	Status       string          `json:"status"`
-	ErrorKind    *string         `json:"error_kind"`
-	Result       []byte          `json:"result"`
-	EvidenceRefs json.RawMessage `json:"evidence_refs"`
-	DurationMs   int32           `json:"duration_ms"`
-	CreatedAt    time.Time       `json:"created_at"`
-}
-
-type ChatMessage struct {
-	ID            uuid.UUID   `json:"id"`
-	SessionID     uuid.UUID   `json:"session_id"`
-	Seq           int32       `json:"seq"`
-	Role          string      `json:"role"`
-	Content       string      `json:"content"`
-	ToolCalls     []byte      `json:"tool_calls"`
-	ToolCallID    *string     `json:"tool_call_id"`
-	LlmProvider   *string     `json:"llm_provider"`
-	LlmModel      *string     `json:"llm_model"`
-	PromptVersion *string     `json:"prompt_version"`
-	InputTokens   pgtype.Int4 `json:"input_tokens"`
-	OutputTokens  pgtype.Int4 `json:"output_tokens"`
-	CreatedAt     time.Time   `json:"created_at"`
-}
-
-type ChatSession struct {
-	ID           uuid.UUID   `json:"id"`
-	UserID       uuid.UUID   `json:"user_id"`
-	Title        string      `json:"title"`
-	InstrumentID pgtype.UUID `json:"instrument_id"`
-	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
-}
-
 type Decision struct {
 	ID             uuid.UUID       `json:"id"`
 	PredictionID   uuid.UUID       `json:"prediction_id"`
@@ -77,20 +38,6 @@ type Decision struct {
 	Summary        string          `json:"summary"`
 	CreatedBy      string          `json:"created_by"`
 	CreatedAt      time.Time       `json:"created_at"`
-}
-
-type Explanation struct {
-	ID            uuid.UUID       `json:"id"`
-	UserID        uuid.UUID       `json:"user_id"`
-	SessionID     pgtype.UUID     `json:"session_id"`
-	PredictionID  pgtype.UUID     `json:"prediction_id"`
-	DecisionID    pgtype.UUID     `json:"decision_id"`
-	Body          string          `json:"body"`
-	Evidence      json.RawMessage `json:"evidence"`
-	LlmProvider   string          `json:"llm_provider"`
-	LlmModel      string          `json:"llm_model"`
-	PromptVersion string          `json:"prompt_version"`
-	CreatedAt     time.Time       `json:"created_at"`
 }
 
 type GlossaryTerm struct {
@@ -199,6 +146,17 @@ type PredictionShapValue struct {
 	ShapValue    float64       `json:"shap_value"`
 	FeatureValue pgtype.Float8 `json:"feature_value"`
 	Rank         int16         `json:"rank"`
+}
+
+type StockNewsAnalysis struct {
+	ID               uuid.UUID       `json:"id"`
+	Company          string          `json:"company"`
+	CompanyKey       string          `json:"company_key"`
+	NewsDate         time.Time       `json:"news_date"`
+	OverallSentiment string          `json:"overall_sentiment"`
+	Summary          string          `json:"summary"`
+	Headlines        json.RawMessage `json:"headlines"`
+	FetchedAt        time.Time       `json:"fetched_at"`
 }
 
 type User struct {
