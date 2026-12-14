@@ -29,10 +29,13 @@ type Message struct {
 }
 
 // ToolCall is one model-requested tool invocation. Arguments is raw JSON.
+// ThoughtSignature is an optional provider-issued opaque token (e.g. Gemini)
+// that must be echoed back alongside the tool call in subsequent turns.
 type ToolCall struct {
-	ID        string
-	Name      string
-	Arguments json.RawMessage
+	ID               string
+	Name             string
+	Arguments        json.RawMessage
+	ThoughtSignature string
 }
 
 // ToolSpec describes one tool offered to the model.
@@ -74,18 +77,22 @@ type Client interface {
 // Config carries optional adapter settings. A zero Config selects the
 // documented defaults.
 type Config struct {
-	// BaseURL overrides the provider API base URL (used by tests).
+	// BaseURL overrides the provider API base URL (APP_LLM_BASE_URL, tests).
 	BaseURL string
 }
 
 // New selects the adapter by cfg.Provider: "deepseek" -> DeepSeek,
-// "gemini" -> Gemini, anything else (including "noop") -> Noop.
+// "opencode" -> OpenCode gateway, "gemini" -> Gemini, anything else
+// (including "noop") -> Noop.
 func New(cfg config.LLMConfig) Client {
+	opts := Config{BaseURL: cfg.BaseURL}
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "deepseek":
-		return NewDeepSeek(cfg, Config{})
+		return NewDeepSeek(cfg, opts)
+	case "opencode":
+		return NewOpenCode(cfg, opts)
 	case "gemini":
-		return NewGemini(cfg, Config{})
+		return NewGemini(cfg, opts)
 	default:
 		return NewNoop(cfg)
 	}

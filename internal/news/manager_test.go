@@ -176,6 +176,29 @@ func TestSearchCacheHitSkipsProvider(t *testing.T) {
 	}
 }
 
+// TestSearchOnlyFromDefaultsToFromPlus30 pins the dynamic window: with only
+// From given (e.g. back in 2023), To defaults to From+30d rather than now,
+// which would breach the 90-day window cap.
+func TestSearchOnlyFromDefaultsToFromPlus30(t *testing.T) {
+	s := &mockStore{}
+	p := &mockProvider{fn: func(context.Context, newsfeed.Query) ([]newsfeed.Article, error) {
+		return nil, nil
+	}}
+	m := New(s, p, Config{Now: fixedNow})
+
+	from := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := m.Search(context.Background(), SearchInput{Ticker: "1155.KL", From: from}); err != nil {
+		t.Fatalf("Search error = %v, want nil", err)
+	}
+	wantTo := from.AddDate(0, 0, 30)
+	if !p.last.From.Equal(from) || !p.last.To.Equal(wantTo) {
+		t.Errorf("provider window = [%v, %v], want [%v, %v]", p.last.From, p.last.To, from, wantTo)
+	}
+	if s.lastFilter.From == nil || s.lastFilter.To == nil || !s.lastFilter.From.Equal(from) || !s.lastFilter.To.Equal(wantTo) {
+		t.Errorf("filter window = [%v, %v], want [%v, %v]", s.lastFilter.From, s.lastFilter.To, from, wantTo)
+	}
+}
+
 func TestSearchCacheMissFetchesLinksAndRelists(t *testing.T) {
 	s := &mockStore{}
 	published := fixedNow().AddDate(0, 0, -2)

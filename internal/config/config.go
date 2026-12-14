@@ -53,6 +53,7 @@ type LLMConfig struct {
 	Provider          string        `env:"PROVIDER" envDefault:"gemini"`
 	Model             string        `env:"MODEL" envDefault:""`
 	APIKey            string        `env:"API_KEY" envDefault:""`
+	BaseURL           string        `env:"BASE_URL" envDefault:""`
 	Timeout           time.Duration `env:"TIMEOUT" envDefault:"45s"`
 	MaxToolIterations int           `env:"MAX_TOOL_ITERATIONS" envDefault:"6"`
 }
@@ -204,6 +205,9 @@ func Load(path string) (Config, error) {
 	}
 	if v := os.Getenv("APP_LLM_API_KEY"); v != "" {
 		c.LLM.APIKey = v
+	}
+	if v := os.Getenv("APP_LLM_BASE_URL"); v != "" {
+		c.LLM.BaseURL = v
 	}
 	if v := os.Getenv("APP_LLM_TIMEOUT"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {

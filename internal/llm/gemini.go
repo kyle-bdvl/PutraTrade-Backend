@@ -12,7 +12,7 @@ import (
 
 const (
 	defaultGeminiBaseURL = "https://generativelanguage.googleapis.com"
-	defaultGeminiModel   = "gemini-2.0-flash"
+	defaultGeminiModel   = "gemini-4-hydrogen"
 )
 
 // Gemini is a generateContent adapter.
@@ -41,6 +41,7 @@ type geminiPart struct {
 	Text             string              `json:"text,omitempty"`
 	FunctionCall     *geminiFunctionCall `json:"functionCall,omitempty"`
 	FunctionResponse *geminiFuncResponse `json:"functionResponse,omitempty"`
+	ThoughtSignature string              `json:"thoughtSignature,omitempty"`
 }
 
 type geminiFunctionCall struct {
@@ -108,7 +109,7 @@ func (g *Gemini) Complete(ctx context.Context, req Request) (Response, error) {
 			decls = append(decls, geminiToolDecl{
 				Name:        t.Name,
 				Description: t.Description,
-				Parameters:  schemaOrDefault(t.InputSchema),
+				Parameters:  geminiSchema(schemaOrDefault(t.InputSchema)),
 			})
 		}
 		payload.Tools = []geminiTools{{FunctionDeclarations: decls}}
@@ -153,9 +154,10 @@ func (g *Gemini) Complete(ctx context.Context, req Request) (Response, error) {
 				}
 				callIdx++
 				resp.ToolCalls = append(resp.ToolCalls, ToolCall{
-					ID:        id,
-					Name:      fc.Name,
-					Arguments: argsOrEmpty(fc.Args),
+					ID:               id,
+					Name:             fc.Name,
+					Arguments:        argsOrEmpty(fc.Args),
+					ThoughtSignature: part.ThoughtSignature,
 				})
 			}
 		}
@@ -178,17 +180,23 @@ func translateGeminiMessages(req Request) []geminiContent {
 		switch m.Role {
 		case "tool":
 			name := names[m.ToolCallID]
-			content := geminiContent{
-				Role: "user",
-				Parts: []geminiPart{{
-					FunctionResponse: &geminiFuncResponse{
-						Name:     name,
-						ID:       m.ToolCallID,
-						Response: geminiToolResult(m.Content),
-					},
-				}},
+			part := geminiPart{
+				FunctionResponse: &geminiFuncResponse{
+					Name:     name,
+					ID:       m.ToolCallID,
+					Response: geminiToolResult(m.Content),
+				},
 			}
-			contents = append(contents, content)
+			// Coalesce consecutive tool responses into a single user turn so
+			// parallel function calls match Gemini's turn alternation rules.
+			if n := len(contents); n > 0 && contents[n-1].Role == "user" && len(contents[n-1].Parts) > 0 && contents[n-1].Parts[0].FunctionResponse != nil {
+				contents[n-1].Parts = append(contents[n-1].Parts, part)
+			} else {
+				contents = append(contents, geminiContent{
+					Role:  "user",
+					Parts: []geminiPart{part},
+				})
+			}
 		case "assistant":
 			c := geminiContent{Role: "model"}
 			if m.Content != "" {
@@ -202,7 +210,8 @@ func translateGeminiMessages(req Request) []geminiContent {
 				}
 				argBytes, _ := json.Marshal(args)
 				c.Parts = append(c.Parts, geminiPart{
-					FunctionCall: &geminiFunctionCall{Name: tc.Name, Args: argBytes, ID: tc.ID},
+					FunctionCall:     &geminiFunctionCall{Name: tc.Name, Args: argBytes, ID: tc.ID},
+					ThoughtSignature: tc.ThoughtSignature,
 				})
 			}
 			if len(c.Parts) == 0 {
@@ -244,4 +253,33 @@ func geminiToolResult(content string) json.RawMessage {
 	}
 	raw, _ := json.Marshal(map[string]any{"content": content})
 	return raw
+}
+
+// geminiSchema strips JSON Schema keywords unsupported by Gemini's OpenAPI 3.0
+// function declaration parameters schema (e.g. "additionalProperties").
+func geminiSchema(raw json.RawMessage) json.RawMessage {
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return raw
+	}
+	stripUnsupportedGeminiSchemaKeys(v)
+	cleaned, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return cleaned
+}
+
+func stripUnsupportedGeminiSchemaKeys(v any) {
+	switch node := v.(type) {
+	case map[string]any:
+		delete(node, "additionalProperties")
+		for _, child := range node {
+			stripUnsupportedGeminiSchemaKeys(child)
+		}
+	case []any:
+		for _, item := range node {
+			stripUnsupportedGeminiSchemaKeys(item)
+		}
+	}
 }

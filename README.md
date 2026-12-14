@@ -82,8 +82,9 @@ Do not hand the server a YAML config — it will not be read.
 | `APP_ML_ADDR` | `ml-server:50051` | external Python ML server |
 | `APP_ML_TLS` | `false` | |
 | `APP_ML_PREDICT_TIMEOUT` | `20s` | |
-| `APP_LLM_PROVIDER` | `gemini` | or `deepseek` |
-| `APP_LLM_MODEL` / `APP_LLM_API_KEY` | | empty key ⇒ `/agent/*` returns 503 |
+| `APP_LLM_PROVIDER` | `gemini` | or `deepseek`, `opencode` |
+| `APP_LLM_MODEL` / `APP_LLM_API_KEY` | | empty key ⇒ `/agent/*` returns 503; `opencode` defaults to `deepseek-v4.1-flash-free` |
+| `APP_LLM_BASE_URL` | *(provider default)* | override; for OpenCode Go use `https://opencode.ai/inference/go/openai/v1` |
 | `APP_LLM_TIMEOUT` / `APP_LLM_MAX_TOOL_ITERATIONS` | `45s` / `6` | |
 | `APP_NEWS_PROVIDER` | `noop` | `[OPEN] #5`, see Limitations |
 | `APP_NEWS_API_KEY` | | |
@@ -220,7 +221,7 @@ deleted; run compose only through `development/dev.sh`.
 | 3 | Decisions | Rule engine v1; decisions are `proposed` only, no-op executor — nothing executes trades |
 | 4 | YTL model | Not seeded (only Maybank/ViTrox serving targets); confirm deployed model before enabling |
 | 5 | News provider | `noop` default (fixture available) behind `newsProvider`; news returns empty until a real provider is wired |
-| 6 | LLM provider | Config switch (`gemini`/`deepseek`); adapters verified with `httptest` only — **not live-API tested** |
+| 6 | LLM provider | Config switch (`gemini`/`deepseek`/`opencode`); adapters verified with `httptest`. The `opencode` gateway endpoint was live-tested 2026-12-14: auth passes, but free models (`deepseek-v4.1-flash-free`) return `429` to direct API clients — they require the OpenCode client; server-side use needs balance (paid models) or OpenCode Go |
 | — | Rate limiting | In-memory per-user token buckets (10/min burst 5 on `POST /predictions`; 30/min burst 10 on `/agent/*`); single-instance only, resets on restart |
 | — | Session tool cap | In-memory per-session cap (50) in the gateway; same single-instance caveat |
 | — | Concurrency | `POST /predictions` concurrency is guarded by the `(model_id, as_of_date)` unique constraint + fetch-on-conflict; a formal load test is out of scope without infra |

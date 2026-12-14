@@ -26,9 +26,10 @@ type ChatSession struct {
 // ToolCallRecord is one assistant-requested tool call stored in a chat
 // message's tool_calls JSONB.
 type ToolCallRecord struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Arguments json.RawMessage `json:"arguments"`
+	ID               string          `json:"id"`
+	Name             string          `json:"name"`
+	Arguments        json.RawMessage `json:"arguments"`
+	ThoughtSignature string          `json:"thought_signature,omitempty"`
 }
 
 // ChatMessage is the app-facing chat message record. ToolCalls is a typed

@@ -100,8 +100,10 @@ type SearchInput struct {
 }
 
 // Search returns news articles for a ticker in a date window. Defaults:
-// To = now, From = To - 30 days, Limit = 10 clamped to 20. The window must
-// be at most 90 days. The cache is checked first: a non-empty cached window
+// To = now, From = To - 30 days, Limit = 10 clamped to 20. If only From is
+// given, To = From + 30 days (keeping the window anchored at the caller's
+// date instead of stretching to now and breaching the 90-day cap). The
+// window must be at most 90 days. The cache is checked first: a non-empty cached window
 // is returned without calling the provider. On a cache miss the provider is
 // fetched under match_method "provider_tag" and the stored window is
 // re-listed. A provider failure with a non-empty cache returns the cache; a
@@ -207,10 +209,15 @@ func (m *Manager) validateSearch(in SearchInput) (ticker string, from time.Time,
 	}
 
 	to = in.To
-	if to.IsZero() {
+	from = in.From
+	if to.IsZero() && from.IsZero() {
 		to = m.now()
 	}
-	from = in.From
+	if to.IsZero() {
+		// Only From given: anchor the window at From instead of stretching
+		// it to now (which would breach the 90-day cap for old dates).
+		to = from.AddDate(0, 0, 30)
+	}
 	if from.IsZero() {
 		from = to.AddDate(0, 0, -30)
 	}

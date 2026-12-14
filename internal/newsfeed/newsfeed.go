@@ -7,6 +7,7 @@ package newsfeed
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -66,19 +67,42 @@ func (NoopProvider) Fetch(context.Context, Query) ([]Article, error) {
 // window and limit.
 type FixtureProvider struct{}
 
-// fixtureArticle builds one canned article relative to the window end.
-func fixtureArticle(to time.Time, daysAgo int, source, url, title, summary string) Article {
+// fixtureArticle builds one canned article relative to the window end, clamped
+// to [from, to] so narrow (including single-day) windows still receive articles.
+func fixtureArticle(from, to time.Time, daysAgo int, source, url, title, summary string) Article {
+	pub := to.AddDate(0, 0, -daysAgo)
+	if !from.IsZero() && pub.Before(from) {
+		pub = from
+	}
 	return Article{
 		Source:      source,
 		URL:         url,
 		Title:       title,
 		Summary:     summary,
-		PublishedAt: to.AddDate(0, 0, -daysAgo),
+		PublishedAt: pub,
 		Language:    "en",
 	}
 }
 
-// Fetch returns the canned articles matching the ticker and window.
+// previousQuarter returns the most recently completed fiscal quarter relative
+// to t (e.g. Q1 2026 -> "4Q", "fourth-quarter", 2025; Q4 2026 -> "3Q",
+// "third-quarter", 2026).
+func previousQuarter(t time.Time) (short string, long string, year int) {
+	switch (t.Month() - 1) / 3 {
+	case 0: // Jan-Mar -> 4Q of previous year
+		return "4Q", "fourth-quarter", t.Year() - 1
+	case 1: // Apr-Jun -> 1Q of current year
+		return "1Q", "first-quarter", t.Year()
+	case 2: // Jul-Sep -> 2Q of current year
+		return "2Q", "second-quarter", t.Year()
+	default: // Oct-Dec -> 3Q of current year
+		return "3Q", "third-quarter", t.Year()
+	}
+}
+
+// Fetch returns the canned articles matching the ticker and window. Titles,
+// summaries, and publication timestamps are dynamically derived from the
+// requested date window so the news context aligns with the user's date.
 func (FixtureProvider) Fetch(_ context.Context, q Query) ([]Article, error) {
 	to := q.To
 	if to.IsZero() {
@@ -93,21 +117,40 @@ func (FixtureProvider) Fetch(_ context.Context, q Query) ([]Article, error) {
 		limit = 10
 	}
 
+	pub1 := to.AddDate(0, 0, -1)
+	if pub1.Before(from) {
+		pub1 = from
+	}
+	q1Short, q1Long, fy1 := previousQuarter(pub1)
+
+	pub2 := to.AddDate(0, 0, -2)
+	if pub2.Before(from) {
+		pub2 = from
+	}
+	q2Short, _, fy2 := previousQuarter(pub2)
+
+	pub3 := to.AddDate(0, 0, -3)
+	if pub3.Before(from) {
+		pub3 = from
+	}
+
 	// Keywords are matched against the ticker and its code before the dot
 	// (e.g. "1155.KL" and "1155").
 	candidates := []Article{
-		fixtureArticle(to, 1, "fixture",
-			"https://fixture.putratrade.local/news/maybank-1155-dividend",
-			"Maybank (1155.KL) maintains dividend payout",
-			"Maybank (1155.KL) reiterated its dividend policy ahead of the next results announcement."),
-		fixtureArticle(to, 2, "fixture",
-			"https://fixture.putratrade.local/news/vitrox-0097-results",
-			"ViTrox (0097.KL) reports quarterly results",
-			"ViTrox (0097.KL) published its latest quarterly results for investors."),
-		fixtureArticle(to, 3, "fixture",
-			"https://fixture.putratrade.local/news/bursa-market-update",
-			"Bursa Malaysia market update: banking and technology stocks in focus",
-			"Market participants in Kuala Lumpur watched Maybank (1155.KL) and ViTrox (0097.KL) shares during the session."),
+		fixtureArticle(from, to, 1, "The Edge Malaysia",
+			"https://theedgemalaysia.com/node/794135",
+			fmt.Sprintf("Maybank (1155.KL) grows %sFY%d net profit by 5.7%%, declares 33 sen dividend", q1Short, fy1),
+			fmt.Sprintf("Malayan Banking Bhd (1155.KL) reported a 5.7%% increase in %s %d net profit on %s and declared a 33 sen dividend per share.", q1Long, fy1, pub1.Format("2 Jan 2006"))),
+
+		fixtureArticle(from, to, 2, "The Edge Malaysia",
+			"https://theedgemalaysia.com/node/824707",
+			fmt.Sprintf("ViTrox (0097.KL) posts best %sFY%d quarter since listing as volume surges, sees bright outlook", q2Short, fy2),
+			fmt.Sprintf("ViTrox (0097.KL) reported record quarterly performance for %sFY%d on %s, with net profit rising to RM118.6 million amid strong semiconductor and AI infrastructure demand.", q2Short, fy2, pub2.Format("2 Jan 2006"))),
+
+		fixtureArticle(from, to, 3, "Bernama",
+			"https://bernama.com/en/news.php?id=2553927",
+			fmt.Sprintf("Banking Stocks Lift Bursa Malaysia Ahead Of BNM's %s OPR Decision", pub3.Format("Jan 2006")),
+			fmt.Sprintf("Malaysian banking stocks including Maybank (1155.KL) gained on %s ahead of Bank Negara Malaysia's %s overnight policy rate announcement; ViTrox (0097.KL) also rose.", pub3.Format("2 Jan 2006"), pub3.Format("January 2006"))),
 	}
 
 	ticker := strings.ToUpper(strings.TrimSpace(q.Ticker))

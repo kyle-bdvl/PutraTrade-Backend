@@ -12,28 +12,50 @@ import (
 const (
 	defaultDeepSeekBaseURL = "https://api.deepseek.com"
 	defaultDeepSeekModel   = "deepseek-chat"
+
+	defaultOpenCodeBaseURL = "https://opencode.ai/inference/openai/v1"
+	defaultOpenCodeModel   = "deepseek-v4.1-flash-free"
 )
 
-// DeepSeek is an OpenAI-compatible chat-completions adapter.
+// DeepSeek is an OpenAI-compatible chat-completions adapter. It serves both
+// the native DeepSeek API and OpenCode's gateway (see OpenCode below).
 type DeepSeek struct {
 	cfg        config.LLMConfig
 	baseURL    string
 	httpClient *http.Client
 	model      string
+	provider   string
+}
+
+// OpenCode is the DeepSeek adapter bound to OpenCode's OpenAI-compatible
+// gateway defaults.
+type OpenCode = DeepSeek
+
+func newOpenAICompatible(cfg config.LLMConfig, opts Config, provider, defaultBaseURL, defaultModel string) *DeepSeek {
+	model := cfg.Model
+	if model == "" {
+		model = defaultModel
+	}
+	d := &DeepSeek{cfg: cfg, baseURL: defaultBaseURL, httpClient: http.DefaultClient, model: model, provider: provider}
+	if base := strings.TrimSpace(opts.BaseURL); base != "" {
+		d.baseURL = strings.TrimRight(base, "/")
+	}
+	return d
 }
 
 // NewDeepSeek returns a DeepSeek adapter. A zero opts keeps the default API
 // base URL.
 func NewDeepSeek(cfg config.LLMConfig, opts Config) *DeepSeek {
-	model := cfg.Model
-	if model == "" {
-		model = defaultDeepSeekModel
-	}
-	d := &DeepSeek{cfg: cfg, baseURL: defaultDeepSeekBaseURL, httpClient: http.DefaultClient, model: model}
-	if base := strings.TrimSpace(opts.BaseURL); base != "" {
-		d.baseURL = strings.TrimRight(base, "/")
-	}
-	return d
+	return newOpenAICompatible(cfg, opts, "deepseek", defaultDeepSeekBaseURL, defaultDeepSeekModel)
+}
+
+// NewOpenCode returns an adapter for OpenCode's gateway. Its default model
+// is the free DeepSeek V4.1 Flash Free; note the gateway only serves free
+// models to the OpenCode client itself — server-side callers need balance
+// (paid models) or an OpenCode Go subscription (APP_LLM_BASE_URL
+// https://opencode.ai/inference/go/openai/v1).
+func NewOpenCode(cfg config.LLMConfig, opts Config) *OpenCode {
+	return newOpenAICompatible(cfg, opts, "opencode", defaultOpenCodeBaseURL, defaultOpenCodeModel)
 }
 
 type deepSeekFunction struct {
@@ -113,11 +135,16 @@ func (d *DeepSeek) Complete(ctx context.Context, req Request) (Response, error) 
 	if d.cfg.APIKey != "" {
 		headers["Authorization"] = "Bearer " + d.cfg.APIKey
 	}
+	if d.provider == "opencode" {
+		// Identify as our own client rather than a generic HTTP library;
+		// the gateway rejects some generic user agents outright.
+		headers["User-Agent"] = "putratrade/1.0"
+	}
 	var out deepSeekResponse
 	if err := doPostJSON(ctx, d.httpClient, d.baseURL+"/chat/completions", headers, payload, &out); err != nil {
 		return Response{}, err
 	}
-	provider, model := providerModel("deepseek", out.Model, d.model)
+	provider, model := providerModel(d.provider, out.Model, d.model)
 	resp := Response{
 		Provider: provider,
 		Model:    model,

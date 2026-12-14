@@ -179,26 +179,34 @@ func parseDateArg(raw string) (time.Time, error) {
 	return time.Time{}, errs.Invalid("date must be formatted as YYYY-MM-DD")
 }
 
-// resolveWindow applies defaults (to = today, from = to-30d; a missing from
-// defaults relative to the resolved to) and enforces the 90-day bound.
+// resolveWindow applies defaults (to = today, from = to-30d; when only from is
+// given, to = from+30d; when only to is given, from = to-30d) and enforces the
+// 90-day bound.
 func resolveWindow(fromRaw, toRaw string) (time.Time, time.Time, error) {
 	var from, to time.Time
 	var err error
-	if strings.TrimSpace(toRaw) == "" {
-		to = dateOnly(time.Now())
-	} else {
+	hasFrom := strings.TrimSpace(fromRaw) != ""
+	hasTo := strings.TrimSpace(toRaw) != ""
+
+	if hasFrom {
+		from, err = parseDateArg(fromRaw)
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+	}
+	if hasTo {
 		to, err = parseDateArg(toRaw)
 		if err != nil {
 			return time.Time{}, time.Time{}, err
 		}
 	}
-	if strings.TrimSpace(fromRaw) == "" {
+	if !hasFrom && !hasTo {
+		to = dateOnly(time.Now())
 		from = to.AddDate(0, 0, -defaultWindowDays)
-	} else {
-		from, err = parseDateArg(fromRaw)
-		if err != nil {
-			return time.Time{}, time.Time{}, err
-		}
+	} else if hasFrom && !hasTo {
+		to = from.AddDate(0, 0, defaultWindowDays)
+	} else if !hasFrom && hasTo {
+		from = to.AddDate(0, 0, -defaultWindowDays)
 	}
 	if to.Before(from) {
 		return time.Time{}, time.Time{}, errs.Invalid("to date must not be before from date")
@@ -1068,7 +1076,7 @@ func newListActionLogsTool(r auditReader) listActionLogsTool {
 
 func newGetNewsTool(r newsSearcher) getNewsTool {
 	return getNewsTool{
-		baseTool: baseTool{name: "get_news", description: "Get news context articles for a ticker. News is context only and is not a model input.", schema: schema(`{"type":"object","properties":{"ticker":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"limit":{"type":"integer"}},"required":["ticker"],"additionalProperties":false}`)},
+		baseTool: baseTool{name: "get_news", description: "Get news context articles for a Bursa ticker (e.g. 1155.KL for Maybank, 0097.KL for ViTrox). News is context only and is not a model input.", schema: schema(`{"type":"object","properties":{"ticker":{"type":"string","description":"Bursa ticker ending in .KL (e.g. 1155.KL, 0097.KL)."},"from":{"type":"string","description":"Optional start date in YYYY-MM-DD format (defaults to 30 days before to)."},"to":{"type":"string","description":"Optional end date in YYYY-MM-DD format (defaults to today, or 30 days after from if only from is provided)."},"limit":{"type":"integer","description":"Optional maximum number of articles (1-20, default 10)."}},"required":["ticker"],"additionalProperties":false}`)},
 		news:     r,
 	}
 }

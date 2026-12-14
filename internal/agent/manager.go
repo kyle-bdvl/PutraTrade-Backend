@@ -294,7 +294,8 @@ type SendResult struct {
 // SendMessage persists the user message, runs the bounded tool loop and
 // persists the final assistant message.
 func (m *Manager) SendMessage(ctx context.Context, sessionID, userID uuid.UUID, text string) (SendResult, error) {
-	if _, err := m.ownedSession(ctx, userID, sessionID); err != nil {
+	sess, err := m.ownedSession(ctx, userID, sessionID)
+	if err != nil {
 		return SendResult{}, err
 	}
 	text = strings.TrimSpace(text)
@@ -335,10 +336,12 @@ func (m *Manager) SendMessage(ctx context.Context, sessionID, userID uuid.UUID, 
 	finalText := ""
 	finished := false
 
+	systemPrompt := m.sessionSystemPrompt(ctx, sess)
+
 loop:
 	for i := 0; i < m.maxIterations; i++ {
 		resp, err := m.llm.Complete(ctx, llm.Request{
-			SystemPrompt: SystemPrompt,
+			SystemPrompt: systemPrompt,
 			Messages:     history,
 			Tools:        tools,
 			MaxTokens:    2048,
@@ -574,6 +577,25 @@ func (m *Manager) Explanation(ctx context.Context, userID, id uuid.UUID) (store.
 }
 
 // --- helpers ---
+
+type instrumentByIDReader interface {
+	Instrument(ctx context.Context, id uuid.UUID) (store.Instrument, error)
+}
+
+func (m *Manager) sessionSystemPrompt(ctx context.Context, sess store.ChatSession) string {
+	var b strings.Builder
+	b.WriteString(SystemPrompt)
+	b.WriteString("\nSession context:\n")
+	fmt.Fprintf(&b, "- Current date: %s.\n", time.Now().Format("2006-01-02"))
+	if sess.InstrumentID != nil && *sess.InstrumentID != uuid.Nil {
+		if reader, ok := m.store.(instrumentByIDReader); ok {
+			if inst, err := reader.Instrument(ctx, *sess.InstrumentID); err == nil && inst.Ticker != "" {
+				fmt.Fprintf(&b, "- This session is scoped to %s (%s). When the user refers to \"the stock\" or \"this stock\" without specifying a ticker, use ticker %s.\n", inst.Name, inst.Ticker, inst.Ticker)
+			}
+		}
+	}
+	return b.String()
+}
 
 func (m *Manager) persistMessage(ctx context.Context, in store.CreateChatMessageInput) (store.ChatMessage, error) {
 	seq, err := m.store.NextMessageSeq(ctx, in.SessionID)
@@ -832,7 +854,12 @@ func toLLMMessage(row store.ChatMessage) llm.Message {
 		msg.ToolCallID = *row.ToolCallID
 	}
 	for _, tc := range row.ToolCalls {
-		msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+		msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
+			ID:               tc.ID,
+			Name:             tc.Name,
+			Arguments:        tc.Arguments,
+			ThoughtSignature: tc.ThoughtSignature,
+		})
 	}
 	return msg
 }
@@ -840,7 +867,12 @@ func toLLMMessage(row store.ChatMessage) llm.Message {
 func toAssistantRow(resp llm.Response) []store.ToolCallRecord {
 	out := make([]store.ToolCallRecord, 0, len(resp.ToolCalls))
 	for _, tc := range resp.ToolCalls {
-		out = append(out, store.ToolCallRecord{ID: tc.ID, Name: tc.Name, Arguments: tc.Arguments})
+		out = append(out, store.ToolCallRecord{
+			ID:               tc.ID,
+			Name:             tc.Name,
+			Arguments:        tc.Arguments,
+			ThoughtSignature: tc.ThoughtSignature,
+		})
 	}
 	return out
 }
