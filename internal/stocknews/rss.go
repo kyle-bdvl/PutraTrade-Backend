@@ -9,6 +9,7 @@ import (
 	"time"
 )
 
+// Google indexes the edgeMalaysia for us alreadywaa
 // newsBaseURL is a var so tests can point the fetcher at a local server.
 var newsBaseURL = "https://news.google.com/rss/search"
 
