@@ -55,7 +55,7 @@ func (s *Store) CreateUser(ctx context.Context, in CreateUserInput) (User, error
 		Role:            in.Role,
 	})
 	if err != nil {
-		return User{}, s.MapError(err)
+		return User{}, mapError(err)
 	}
 	return userRecord(u), nil
 }
@@ -64,7 +64,7 @@ func (s *Store) CreateUser(ctx context.Context, in CreateUserInput) (User, error
 func (s *Store) User(ctx context.Context, id uuid.UUID) (User, error) {
 	u, err := s.queries.GetUserByID(ctx, id)
 	if err != nil {
-		return User{}, s.MapError(err)
+		return User{}, mapError(err)
 	}
 	return userRecord(u), nil
 }
@@ -73,7 +73,7 @@ func (s *Store) User(ctx context.Context, id uuid.UUID) (User, error) {
 func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
 	u, err := s.queries.GetUserByEmail(ctx, email)
 	if err != nil {
-		return User{}, s.MapError(err)
+		return User{}, mapError(err)
 	}
 	return userRecord(u), nil
 }

@@ -1,14 +1,19 @@
 package putratrade
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"putra-trade/internal/api/request"
 	"putra-trade/internal/api/response"
+	"putra-trade/internal/errs"
 	"putra-trade/internal/store"
 )
 
@@ -120,6 +125,97 @@ func (h instrumentHandler) BarsInRange(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response.JSON(w, http.StatusOK, barListResponse{Items: toBarResponses(bars), NextCursor: nil})
+}
+
+// ingestTickerPattern matches stock tickers ('1155.KL') plus the ^KLSE
+// benchmark, which request.Ticker intentionally rejects. Ingestion is the
+// only ticker route that accepts the benchmark, because feature building
+// needs its bars.
+var ingestTickerPattern = regexp.MustCompile(`^(?:\^KLSE|[0-9A-Z]{1,8}\.KL)$`)
+
+// ingestBarsRequest is the unexported POST /{ticker}/bars/ingest body DTO.
+type ingestBarsRequest struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// ingestBarsResponse is the unexported POST /{ticker}/bars/ingest DTO.
+type ingestBarsResponse struct {
+	Ticker   string `json:"ticker"`
+	Ingested int    `json:"ingested"`
+}
+
+// IngestBars handles POST /api/v1/instruments/{ticker}/bars/ingest. It is
+// admin-only (registered inside the AdminOnly group).
+func (h instrumentHandler) IngestBars(w http.ResponseWriter, r *http.Request) {
+	ticker := strings.ToUpper(strings.TrimSpace(r.PathValue("ticker")))
+	if !ingestTickerPattern.MatchString(ticker) {
+		response.Error(w, errs.Invalid("ticker must match ^[0-9A-Z]{1,8}\\.KL$ or be ^KLSE"))
+		return
+	}
+
+	var body ingestBarsRequest
+	if err := decodeIngestBarsJSON(r, &body); err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	from, err := requiredBodyDate(body.From, "from")
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+	to, err := requiredBodyDate(body.To, "to")
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+	if to.Before(from) {
+		response.Error(w, errs.Invalid("to date must not be before from date"))
+		return
+	}
+
+	ingested, err := h.instruments.IngestBars(r.Context(), ticker, from, to)
+	if err != nil {
+		response.Error(w, err)
+		return
+	}
+
+	response.JSON(w, http.StatusOK, ingestBarsResponse{Ticker: ticker, Ingested: ingested})
+}
+
+// requiredBodyDate parses a required YYYY-MM-DD body date.
+func requiredBodyDate(value, key string) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, errs.Invalid(fmt.Sprintf("%s is required", key))
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: %w", errs.Invalid(fmt.Sprintf("%s must be a date formatted as YYYY-MM-DD", key)), err)
+	}
+	return parsed, nil
+}
+
+// decodeIngestBarsJSON strictly decodes a request body, rejecting unknown
+// fields and trailing tokens (mirrors the stock-news decoder).
+func decodeIngestBarsJSON(r *http.Request, dst any) error {
+	if r.Body == nil {
+		return errs.Invalid("request body is required")
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("%w: %w", errs.Invalid("request body must be valid JSON"), err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err != nil {
+			return fmt.Errorf("%w: %w", errs.Invalid("request body must be a single JSON object"), err)
+		}
+		return errs.Invalid("request body must be a single JSON object")
+	}
+	return nil
 }
 
 // newInstrumentResponse converts a store instrument into the instrument DTO.

@@ -186,7 +186,7 @@ func (s *Store) UpsertModel(ctx context.Context, in CreateModelInput) (MLModel, 
 func (s *Store) Models(ctx context.Context, in ListModelsFilter) ([]MLModel, error) {
 	models, err := s.queries.ListModels(ctx, in.Status)
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]MLModel, 0, len(models))
 	for _, m := range models {
@@ -200,7 +200,7 @@ func (s *Store) Models(ctx context.Context, in ListModelsFilter) ([]MLModel, err
 func (s *Store) Model(ctx context.Context, id uuid.UUID) (MLModel, []ModelFeature, error) {
 	model, err := s.queries.GetModel(ctx, id)
 	if err != nil {
-		return MLModel{}, nil, s.MapError(err)
+		return MLModel{}, nil, mapError(err)
 	}
 	features, err := s.modelFeatures(ctx, model.ID)
 	if err != nil {
@@ -217,7 +217,7 @@ func (s *Store) ActiveModelForInstrument(ctx context.Context, instrumentID uuid.
 		HorizonDays:  pgtype.Int4{}, // NULL = newest active across horizons (legacy behavior)
 	})
 	if err != nil {
-		return MLModel{}, nil, s.MapError(err)
+		return MLModel{}, nil, mapError(err)
 	}
 	features, err := s.modelFeatures(ctx, model.ID)
 	if err != nil {
@@ -282,7 +282,7 @@ func (s *Store) SetModelStatus(ctx context.Context, in SetModelStatusInput) (MLM
 func (s *Store) modelFeatures(ctx context.Context, modelID uuid.UUID) ([]ModelFeature, error) {
 	features, err := s.queries.ListModelFeatures(ctx, modelID)
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]ModelFeature, 0, len(features))
 	for _, f := range features {

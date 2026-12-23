@@ -76,7 +76,7 @@ func (s *Store) StockNewsAnalysis(ctx context.Context, company string, date time
 		NewsDate:   dateOnlyUTC(date),
 	})
 	if err != nil {
-		return StockNewsAnalysis{}, s.MapError(err)
+		return StockNewsAnalysis{}, mapError(err)
 	}
 	return stockNewsAnalysisRecord(row), nil
 }
@@ -101,11 +101,12 @@ func (s *Store) UpsertStockNewsAnalysis(ctx context.Context, in UpsertStockNewsA
 		Headlines:        raw,
 	})
 	if err != nil {
-		return StockNewsAnalysis{}, s.MapError(err)
+		return StockNewsAnalysis{}, mapError(err)
 	}
 	return stockNewsAnalysisRecord(row), nil
 }
 
+// var myLoc = mustLoadLocation("Asia/Kuala_Lumpur")
 func dateOnlyUTC(t time.Time) time.Time {
 	y, m, d := t.Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)

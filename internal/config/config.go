@@ -43,7 +43,7 @@ type AuthConfig struct {
 }
 
 type MLConfig struct {
-	Addr           string        `env:"APP_ML_ADDR" envDefault:"90.0.0.00.0.0:50051"`
+	Addr           string        `env:"APP_ML_ADDR" envDefault:"127.0.0.1:50051"`
 	TLS            bool          `env:"TLS"`
 	PredictTimeout time.Duration `env:"PREDICT_TIMEOUT" envDefault:"20s"`
 }

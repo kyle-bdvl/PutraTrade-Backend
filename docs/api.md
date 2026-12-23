@@ -115,6 +115,7 @@ Error codes are uppercase stable identifiers:
 | Instruments | `GET` | `/api/v1/instruments` | Bearer | No | List active stock instruments. |
 | Instruments | `GET` | `/api/v1/instruments/{ticker}` | Bearer | No | Return one instrument by ticker. |
 | Instruments | `GET` | `/api/v1/instruments/{ticker}/bars` | Bearer | No | Return stored OHLCV bars for a date range. |
+| Instruments | `POST` | `/api/v1/instruments/{ticker}/bars/ingest` | Bearer + Admin | No | Fetch OHLCV bars from Yahoo Finance and upsert them (also accepts `^KLSE`). |
 | Instruments | `GET` | `/api/v1/instruments/{ticker}/model` | Bearer | No | Return the active ML model and ordered features for a ticker. |
 | Instruments | `GET` | `/api/v1/instruments/{ticker}/predictions/latest` | Bearer | No | Return the latest prediction for a ticker. |
 | Instruments | `GET` | `/api/v1/instruments/{ticker}/news` | Bearer | No | Return news articles linked to a ticker. |
@@ -233,6 +234,19 @@ Bearer required. Returns OHLCV market bars stored for a date range.
 
 Missing/invalid dates return `400 INVALID_REQUEST` (e.g. `from is required`), `to < from` returns `400 INVALID_REQUEST` (`to date must not be before from date`), and an index ticker such as `^KLSE` is rejected with `403 FORBIDDEN`. A valid range with no stored bars returns `200 OK` with `"items": []`.
 
+### `POST /api/v1/instruments/{ticker}/bars/ingest`
+**Bearer + Admin required.** Fetches OHLCV bars for the ticker from Yahoo Finance (`internal/marketsrc`) and upserts them idempotently on `(instrument_id, trade_date)`. This is also the **only** instrument route that accepts the `^KLSE` benchmark ticker (public routes reject it); ingesting benchmark bars is required before predictions, because the models' `klci_*` and `*_vs_klci_*` features are computed from them.
+
+**Request Body:**
+```json
+{ "from": "2025-01-01", "to": "2026-12-23" }
+```
+Strict JSON (`DisallowUnknownFields`); `from`/`to` required (`YYYY-MM-DD`), `to < from` returns `400 INVALID_REQUEST`.
+
+**Response `data`:** `{ "ticker": "1155.KL", "ingested": 484 }`
+
+Non-admin callers get `403 FORBIDDEN` (`admin role required`); an unknown ticker returns `404 NOT_FOUND`; a Yahoo/provider failure returns `503 UNAVAILABLE`.
+
 ### `GET /api/v1/instruments/{ticker}/model`
 Bearer required. Returns the newest `active` ML model for the ticker along with its ordered `features`.
 
@@ -289,7 +303,9 @@ Bearer required. Returns a single ML model and its ordered `features` (`feature_
 
 Prerequisites:
 - The ticker must have an `active` model; otherwise `404 NOT_FOUND` (`model not found`).
-- Market bars must be stored for the ticker and the `^KLSE` benchmark covering the feature window; otherwise `503 UNAVAILABLE` with `no market bars are available for <ticker>` (or `benchmark market data is not available`).
+- Market bars must be stored for the ticker and the `^KLSE` benchmark covering the feature window; otherwise `503 UNAVAILABLE` with `no market bars are available for <ticker>` (or `benchmark market data is not available`). Ingest them with `POST /api/v1/instruments/{ticker}/bars/ingest` (admin; at least ~60 trading days before `as_of_date` — the SMA50/MACD features need the longest warm-up; 1+ year is recommended).
+
+Features are computed in Go (`internal/features`) from stored bars using the training notebooks' formulas and sent to the ML server by name in manifest order. Both registered models (`1155.KL`, `0097.KL`) use the same 12 features — `rsi_14`, `macd_diff`, `price_to_sma20`, `sma20_to_sma50`, `adx_14`, `ret_std_10`, `volume_sma_ratio`, `klci_price_to_sma20`, `klci_macd_diff`, `klci_ret_std_10`, `<ticker>_vs_klci_ret_5d`, `<ticker>_vs_klci_rsi_diff` — so benchmark (`^KLSE`) bars are always required. The Go gRPC client (`internal/mlclient`, generated from `proto/shipment.proto`, verified byte-identical to a fresh `protoc` regeneration) speaks the same contract as the Python ML server; a live-server smoke test mirroring the Python `test.py` is available via `ML_SMOKE_ADDR=127.0.0.1:50051 go test ./internal/mlclient/ -run TestSmokeLiveServer`.
 
 **Request Body:**
 ```json
@@ -551,7 +567,7 @@ cached per (company, date): a cache hit returns `"cached": true` and makes
    3. `POST {{address}}/api/v1/models/sync` (admin, empty body)
    4. `POST {{address}}/api/v1/models/{id}/activate` (admin, empty body)
    5. `GET {{address}}/api/v1/instruments/{ticker}/model`
-   6. `GET {{address}}/api/v1/instruments/{ticker}/bars?from=YYYY-MM-DD&to=YYYY-MM-DD` (requires stored bars)
+   6. `POST {{address}}/api/v1/instruments/{ticker}/bars/ingest` (admin, `{"from":"2025-01-01","to":"2026-12-23"}`) for the ticker **and** `^KLSE`, then `GET {{address}}/api/v1/instruments/{ticker}/bars?from=YYYY-MM-DD&to=YYYY-MM-DD` to confirm stored bars
    7. `POST {{address}}/api/v1/predictions` → `POST {{address}}/api/v1/predictions/{id}/decisions`
 
 ---
@@ -613,11 +629,60 @@ Additional negative checks:
 | `GET /api/v1/instruments/INVALID` | 400 | `{"error":{"code":"INVALID_REQUEST","message":"ticker must match ^[0-9A-Z]{1,8}\\.KL$"}}` |
 | `POST /api/v1/agent/stock-news` with unknown field `prompt` | 400 | `{"error":{"code":"INVALID_REQUEST","message":"request body must be valid JSON"}}` |
 
-**Unreachable success paths in this run:** the local database has no rows in
-`market_bars`, so `POST /api/v1/predictions` cannot reach the ML server and
+**Unreachable success paths in this run:** the local database had no rows in
+`market_bars`, so `POST /api/v1/predictions` could not reach the ML server and
 prediction/decision success flows (`201 Created` decision) could not be
-created. Ingest market bars for the ticker and the `^KLSE` benchmark, then
-retry `POST /api/v1/predictions` and `POST /api/v1/predictions/{id}/decisions`.
-Likewise `POST /api/v1/agent/stock-news` returned `503 UNAVAILABLE` because no
-cached `(company, date)` result existed and the configured inference endpoint
-call failed.
+created. **Resolved 2026-12-23** — see the verification run below (bars are
+now ingestible via the admin ingest endpoint and both predictions and the
+decision flow succeed). Likewise `POST /api/v1/agent/stock-news` returned
+`503 UNAVAILABLE` because no cached `(company, date)` result existed and the
+configured inference endpoint call failed.
+
+---
+
+## Verification Run — 2026-12-23 (prediction pipeline fix)
+
+Bug: `POST /api/v1/predictions` never succeeded and `GET /api/v1/predictions`
+always returned `{"items":[],"next_cursor":null}`, even though the Python
+gRPC test (`test.py`) worked. Root causes were **not** in the gRPC layer
+(`/readyz` was already 200 and both models had synced + activated through Go):
+
+1. `market_bars` was empty, and no route/command existed to fill it — the new
+   admin ingest endpoint (above) fixes this.
+2. `internal/features` did not implement 9 of the models' 12 features
+   (`macd_diff`, `sma20_to_sma50`, `ret_std_10`, `volume_sma_ratio`, all
+   `klci_*` and `*_vs_klci_*`), failing with `feature ... is not supported by
+   the feature builder` before any gRPC call. It now implements all 12 with
+   the training notebooks' formulas (golden-value tested against Python `ta`;
+   MACD/returns/SMA features match exactly, RSI within 0.04 due to Wilder
+   seeding). `needsBenchmark` now triggers on `klci_`/`_vs_klci_` features,
+   and `price_to_sma20` is `close/sma20 - 1` for both models (the previous
+   ViTrox-only ATR variant was removed to match training).
+
+Contract guard: `internal/mlclient/pb/` regenerated from `proto/shipment.proto`
+with protoc 29.3 is byte-identical to the committed code, and the new
+`TestSmokeLiveServer` (gated on `ML_SMOKE_ADDR`) mirrors `test.py` against the
+live ML server — ListModels → GetModelInfo → Predict with zero features all
+pass from Go. Also fixed a garbage `envDefault` on `MLConfig.Addr`
+(`internal/config/config.go`).
+
+Tested against the rebuilt local server (`go build ./cmd`, `go vet ./...` and
+`go test ./...` all pass) with admin user `e2e-fix-20261223@example.com`:
+
+| Step | Status | Observed response (abridged) |
+|---|---|---|
+| `POST /api/v1/instruments/1155.KL/bars/ingest` `{"from":"2025-01-01","to":"2026-12-23"}` | 200 | `{"ticker":"1155.KL","ingested":484}` |
+| `POST /api/v1/instruments/0097.KL/bars/ingest` (same range) | 200 | `{"ticker":"0097.KL","ingested":484}` |
+| `POST /api/v1/instruments/%5EKLSE/bars/ingest` (same range) | 200 | `{"ticker":"^KLSE","ingested":483}` |
+| `POST /api/v1/instruments/1155.KL/bars/ingest` as non-admin | 403 | `{"error":{"code":"FORBIDDEN","message":"admin role required"}}` |
+| `POST /api/v1/predictions` `{"ticker":"1155.KL","as_of_date":"2026-12-23"}` | 200 | `predicted_class: "STILL"`, probabilities `{STILL: 0.366, UP: 0.341, DOWN: 0.292}`, 12 ranked SHAP contributions (`ret_std_10` top) |
+| `POST /api/v1/predictions` `{"ticker":"0097.KL","as_of_date":"2026-12-23"}` | 200 | `predicted_class: "UP"`, probabilities `{UP: 0.373, STILL: 0.332, DOWN: 0.295}`, 12 ranked SHAP contributions (`klci_macd_diff` top) |
+| `POST /api/v1/predictions` `{"ticker":"1155.KL","as_of_date":"2026-01-30"}` | 200 | Created, so date-filtered lists in Jan 2026 are non-empty |
+| `GET /api/v1/predictions?from=2010-01-01&to=2026-01-31` | 200 | `items` contains the `2026-01-30` Maybank prediction (previously always `[]`) |
+| `GET /api/v1/predictions/{id}/shap?top_n=3` | 200 | Ranked contributions returned (`ret_std_10`, `klci_macd_diff`, `adx_14`) |
+| `GET /api/v1/instruments/1155.KL/predictions/latest` | 200 | Latest (`2026-12-23`, `STILL`) prediction returned (previously 404) |
+| `POST /api/v1/predictions/{id}/decisions` | 201 | Decision created (`NO_ACTION` — stale + below min confidence for the Jan 2026 prediction), previously unreachable |
+
+Database state after the run: `market_bars` 484/484/483 rows
+(2025-01-02…2026-12-23), `predictions` 3 rows, `prediction_shap_values` 36
+rows, `decisions` 1 row.

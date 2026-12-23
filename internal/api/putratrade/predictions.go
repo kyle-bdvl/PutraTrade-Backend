@@ -59,7 +59,7 @@ func RegisterPredictionRoutes(r chi.Router, m predictionManager, createRateLimit
 
 // createPredictionRequest is the unexported POST /predictions body DTO.
 type createPredictionRequest struct {
-	Ticker   string `json:"ticker"`
+	Blah     string `json:"ticker"`
 	AsOfDate string `json:"as_of_date"`
 }
 
@@ -137,7 +137,7 @@ func (h predictionHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	detail, err := h.predictions.Predict(r.Context(), prediction.PredictInput{
-		Ticker:      strings.ToUpper(strings.TrimSpace(body.Ticker)),
+		Ticker:      strings.ToUpper(strings.TrimSpace(body.Blah)),
 		AsOfDate:    asOf,
 		RequestedBy: requestedBy,
 		Source:      "api",

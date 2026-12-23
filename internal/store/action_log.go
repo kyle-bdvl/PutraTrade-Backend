@@ -61,7 +61,7 @@ func actionLogRecord(a database.ActionLog) ActionLog {
 func (s *Store) ActionLog(ctx context.Context, id uuid.UUID) (ActionLog, error) {
 	row, err := s.queries.GetActionLog(ctx, id)
 	if err != nil {
-		return ActionLog{}, s.MapError(err)
+		return ActionLog{}, mapError(err)
 	}
 	return actionLogRecord(row), nil
 }
@@ -99,7 +99,7 @@ func (s *Store) ActionLogs(ctx context.Context, f ListActionLogsFilter) ([]Actio
 	}
 	rows, err := s.queries.ListActionLogs(ctx, params)
 	if err != nil {
-		return nil, nil, s.MapError(err)
+		return nil, nil, mapError(err)
 	}
 	var next *string
 	if len(rows) > int(limit) {
@@ -159,7 +159,7 @@ func createActionLog(ctx context.Context, q *database.Queries, in ActionLogInput
 // inside the same transaction instead.
 func (s *Store) WriteActionLog(ctx context.Context, in ActionLogInput) error {
 	if err := createActionLog(ctx, s.queries, in); err != nil {
-		return s.MapError(err)
+		return mapError(err)
 	}
 	return nil
 }

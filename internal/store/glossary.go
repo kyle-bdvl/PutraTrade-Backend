@@ -36,7 +36,7 @@ func glossaryTermRecord(t database.GlossaryTerm) GlossaryTerm {
 func (s *Store) ListGlossaryTerms(ctx context.Context) ([]GlossaryTerm, error) {
 	terms, err := s.queries.ListGlossaryTerms(ctx)
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]GlossaryTerm, 0, len(terms))
 	for _, t := range terms {
@@ -50,7 +50,7 @@ func (s *Store) ListGlossaryTerms(ctx context.Context) ([]GlossaryTerm, error) {
 func (s *Store) GlossaryTerm(ctx context.Context, key string) (GlossaryTerm, error) {
 	t, err := s.queries.GetGlossaryTerm(ctx, key)
 	if err != nil {
-		return GlossaryTerm{}, s.MapError(err)
+		return GlossaryTerm{}, mapError(err)
 	}
 	return glossaryTermRecord(t), nil
 }

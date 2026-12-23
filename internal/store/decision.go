@@ -171,7 +171,7 @@ func (s *Store) CreateDecision(ctx context.Context, in CreateDecisionInput) (Dec
 func (s *Store) Decision(ctx context.Context, id uuid.UUID) (Decision, error) {
 	d, err := s.queries.GetDecision(ctx, id)
 	if err != nil {
-		return Decision{}, s.MapError(err)
+		return Decision{}, mapError(err)
 	}
 	return decisionRecord(d), nil
 }
@@ -208,7 +208,7 @@ func (s *Store) Decisions(ctx context.Context, f ListDecisionsFilter) ([]Decisio
 	}
 	rows, err := s.queries.ListDecisions(ctx, params)
 	if err != nil {
-		return nil, nil, s.MapError(err)
+		return nil, nil, mapError(err)
 	}
 	var next *string
 	if len(rows) > int(limit) {
@@ -232,7 +232,7 @@ func (s *Store) DecisionsByPrediction(ctx context.Context, predictionID uuid.UUI
 		RowLimit:     20,
 	})
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]Decision, 0, len(rows))
 	for _, r := range rows {
@@ -250,7 +250,7 @@ func (s *Store) UpdateDecisionStatus(ctx context.Context, id uuid.UUID, status s
 	}
 	n, err := s.queries.UpdateDecisionStatus(ctx, database.UpdateDecisionStatusParams{Status: status, ID: id})
 	if err != nil {
-		return s.MapError(err)
+		return mapError(err)
 	}
 	if n == 0 {
 		return fmt.Errorf("decision not found: %w", ErrNotFound)

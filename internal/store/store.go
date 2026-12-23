@@ -72,13 +72,6 @@ func (s *Store) Close() error {
 	return nil
 }
 
-// MapError translates database and context errors into classified backend
-// errors. It is retained for callers that map errors at the store boundary;
-// internally it delegates to mapError.
-func (s *Store) MapError(err error) error {
-	return mapError(err)
-}
-
 // mapError maps a raw driver error to a classified store error, keeping the
 // raw error in the chain. Already-classified errors and context errors pass
 // through unchanged (unmapped errors become 500 at the boundary); everything

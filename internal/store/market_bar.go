@@ -77,7 +77,7 @@ func (s *Store) UpsertMarketBar(ctx context.Context, in UpsertMarketBarInput) er
 		Adjusted:     in.Adjusted,
 	})
 	if err != nil {
-		return s.MapError(err)
+		return mapError(err)
 	}
 	return nil
 }
@@ -90,7 +90,7 @@ func (s *Store) ListMarketBars(ctx context.Context, in ListMarketBarsFilter) ([]
 		ToDate:       in.To,
 	})
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]MarketBar, 0, len(bars))
 	for _, b := range bars {
@@ -104,7 +104,7 @@ func (s *Store) ListMarketBars(ctx context.Context, in ListMarketBarsFilter) ([]
 func (s *Store) LatestMarketBar(ctx context.Context, instrumentID uuid.UUID) (MarketBar, error) {
 	b, err := s.queries.GetLatestMarketBar(ctx, instrumentID)
 	if err != nil {
-		return MarketBar{}, s.MapError(err)
+		return MarketBar{}, mapError(err)
 	}
 	return marketBarRecord(b), nil
 }

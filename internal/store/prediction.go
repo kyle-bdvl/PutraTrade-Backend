@@ -169,7 +169,7 @@ func (s *Store) CreatePrediction(ctx context.Context, in CreatePredictionInput) 
 func (s *Store) Prediction(ctx context.Context, id uuid.UUID) (Prediction, error) {
 	p, err := s.queries.GetPrediction(ctx, id)
 	if err != nil {
-		return Prediction{}, s.MapError(err)
+		return Prediction{}, mapError(err)
 	}
 	return predictionRecord(p), nil
 }
@@ -177,7 +177,7 @@ func (s *Store) Prediction(ctx context.Context, id uuid.UUID) (Prediction, error
 func (s *Store) PredictionByModelAndDate(ctx context.Context, modelID uuid.UUID, asOf time.Time) (Prediction, error) {
 	p, err := s.queries.GetPredictionByModelAndDate(ctx, database.GetPredictionByModelAndDateParams{ModelID: modelID, AsOfDate: asOf})
 	if err != nil {
-		return Prediction{}, s.MapError(err)
+		return Prediction{}, mapError(err)
 	}
 	return predictionRecord(p), nil
 }
@@ -209,7 +209,7 @@ func (s *Store) Predictions(ctx context.Context, f ListPredictionsFilter) ([]Pre
 	}
 	rows, err := s.queries.ListPredictions(ctx, params)
 	if err != nil {
-		return nil, nil, s.MapError(err)
+		return nil, nil, mapError(err)
 	}
 	var next *string
 	if len(rows) > int(limit) {
@@ -228,7 +228,7 @@ func (s *Store) Predictions(ctx context.Context, f ListPredictionsFilter) ([]Pre
 func (s *Store) LatestPredictionForInstrument(ctx context.Context, instrumentID uuid.UUID) (Prediction, error) {
 	p, err := s.queries.GetLatestPredictionForInstrument(ctx, instrumentID)
 	if err != nil {
-		return Prediction{}, s.MapError(err)
+		return Prediction{}, mapError(err)
 	}
 	return predictionRecord(p), nil
 }
@@ -236,7 +236,7 @@ func (s *Store) LatestPredictionForInstrument(ctx context.Context, instrumentID 
 func (s *Store) ShapValues(ctx context.Context, predictionID uuid.UUID) ([]ShapValue, error) {
 	rows, err := s.queries.ListShapValues(ctx, predictionID)
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]ShapValue, 0, len(rows))
 	for _, r := range rows {

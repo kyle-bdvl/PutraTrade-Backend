@@ -56,7 +56,7 @@ func (s *Store) ListInstruments(ctx context.Context, in ListInstrumentsFilter) (
 		Active: in.Active,
 	})
 	if err != nil {
-		return nil, s.MapError(err)
+		return nil, mapError(err)
 	}
 	out := make([]Instrument, 0, len(items))
 	for _, i := range items {
@@ -70,7 +70,7 @@ func (s *Store) ListInstruments(ctx context.Context, in ListInstrumentsFilter) (
 func (s *Store) Instrument(ctx context.Context, id uuid.UUID) (Instrument, error) {
 	i, err := s.queries.GetInstrument(ctx, id)
 	if err != nil {
-		return Instrument{}, s.MapError(err)
+		return Instrument{}, mapError(err)
 	}
 	return instrumentRecord(i), nil
 }
@@ -79,7 +79,7 @@ func (s *Store) Instrument(ctx context.Context, id uuid.UUID) (Instrument, error
 func (s *Store) InstrumentByTicker(ctx context.Context, ticker string) (Instrument, error) {
 	i, err := s.queries.GetInstrumentByTicker(ctx, ticker)
 	if err != nil {
-		return Instrument{}, s.MapError(err)
+		return Instrument{}, mapError(err)
 	}
 	return instrumentRecord(i), nil
 }

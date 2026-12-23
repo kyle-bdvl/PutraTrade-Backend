@@ -42,8 +42,8 @@ func New(bars barReader) *Builder {
 }
 
 // Build returns the requested features in the same order as featureNames. The
-// modelName selects the per-model formula variant (the same feature key can be
-// defined differently by different models).
+// modelName is currently unused for formula selection: the training notebooks
+// define every shared feature key identically for all models.
 func (b *Builder) Build(ctx context.Context, modelName string, ticker string, asOf time.Time, featureNames []string) ([]mlclient.Feature, error) {
 	if len(featureNames) == 0 {
 		return nil, errs.Invalid("model has no feature names")
@@ -124,64 +124,142 @@ func (b *Builder) benchmarkBars(ctx context.Context, from time.Time, asOf time.T
 	return bars, nil
 }
 
-// needsBenchmark reports whether any requested feature needs ^KLSE bars.
+// needsBenchmark reports whether any requested feature needs ^KLSE bars:
+// klci_-prefixed features, <ticker>_vs_klci_* relative features, and the
+// legacy relative_strength_klci key.
 func needsBenchmark(featureNames []string) bool {
 	for _, name := range featureNames {
-		if strings.ToLower(strings.TrimSpace(name)) == "relative_strength_klci" {
+		lowered := strings.ToLower(strings.TrimSpace(name))
+		if strings.HasPrefix(lowered, "klci_") || strings.Contains(lowered, "_vs_klci_") || lowered == "relative_strength_klci" {
 			return true
 		}
 	}
 	return false
 }
 
-// computeFeature dispatches one feature key to its formula.
-func computeFeature(modelName string, rawName string, bars []store.MarketBar, benchmark []store.MarketBar) (float64, error) {
+// computeFeature dispatches one feature key to its formula. The leading
+// parameter is the model name, currently unused: the training notebooks
+// define every shared feature key identically for all models (price_to_sma20
+// included), so there are no per-model formula variants. klci_-prefixed keys
+// are computed on the benchmark bars with the prefix stripped, and
+// <ticker>_vs_klci_* keys compare the ticker against the benchmark.
+func computeFeature(_ string, rawName string, bars []store.MarketBar, benchmark []store.MarketBar) (float64, error) {
 	name := strings.ToLower(strings.TrimSpace(rawName))
-	closes := closeSeries(bars)
 
-	switch name {
+	switch {
+	case strings.Contains(name, "_vs_klci_ret_5d"):
+		return vsKLCIReturn5d(bars, benchmark)
+	case strings.Contains(name, "_vs_klci_rsi_diff"):
+		return vsKLCIRSIdiff(bars, benchmark)
+	case name == "relative_strength_klci":
+		return relativeStrength(bars, benchmark, 20)
+	}
+
+	source := bars
+	base := name
+	if strings.HasPrefix(name, "klci_") {
+		if len(benchmark) == 0 {
+			return 0, errs.Unavailable("benchmark market data is not available")
+		}
+		source = benchmark
+		base = strings.TrimPrefix(name, "klci_")
+	}
+	closes := closeSeries(source)
+
+	switch base {
 	case "sma_20":
 		return sma(closes, 20)
 	case "rsi_14":
 		return rsi(closes, 14)
 	case "macd":
 		return macd(closes)
+	case "macd_diff":
+		return macdDiff(closes)
+	case "sma20_to_sma50":
+		return sma20ToSMA50(closes)
+	case "ret_std_10":
+		return retStd(closes, 10)
 	case "atr_14":
-		return atr(bars, 14)
+		return atr(source, 14)
 	case "adx_14":
-		return adx(bars, 14)
+		return adx(source, 14)
 	case "volatility_20":
 		return volatility(closes, 20)
 	case "volume_ratio":
-		return volumeRatio(bars, 20)
+		return volumeRatio(source, 20)
+	case "volume_sma_ratio":
+		return volumeSMARatio(source, 20)
 	case "high_52_week_distance":
-		return high52WeekDistance(bars)
+		return high52WeekDistance(source)
 	case "price_to_sma20":
-		return priceToSMA20(modelName, bars)
-	case "relative_strength_klci":
-		return relativeStrength(bars, benchmark, 20)
+		return priceToSMA20(source)
 	default:
 		return 0, errs.Invalid(fmt.Sprintf("feature %s is not supported by the feature builder", rawName))
 	}
 }
 
-// priceToSMA20 applies the per-model definition of the same feature key.
-func priceToSMA20(modelName string, bars []store.MarketBar) (float64, error) {
+// priceToSMA20 returns close/SMA20 - 1. The training notebooks define this
+// identically for every model.
+func priceToSMA20(bars []store.MarketBar) (float64, error) {
 	closes := closeSeries(bars)
 	mean, err := sma(closes, 20)
 	if err != nil {
 		return 0, err
 	}
-	closePrice := closes[len(closes)-1]
-
-	if strings.Contains(strings.ToLower(modelName), "vitrox") {
-		atrValue, err := atr(bars, 14)
-		if err != nil {
-			return 0, err
-		}
-		return (closePrice - mean) / (atrValue + 1e-8), nil
+	if mean == 0 {
+		return 0, errs.Unavailable("market bars are missing close prices")
 	}
-	return closePrice/mean - 1, nil
+	return closes[len(closes)-1]/mean - 1, nil
+}
+
+// sma20ToSMA50 returns SMA20/SMA50 - 1 from the latest values.
+func sma20ToSMA50(closes []float64) (float64, error) {
+	sma20, err := sma(closes, 20)
+	if err != nil {
+		return 0, err
+	}
+	sma50, err := sma(closes, 50)
+	if err != nil {
+		return 0, err
+	}
+	if sma50 == 0 {
+		return 0, errs.Unavailable("market bars are missing close prices")
+	}
+	return sma20/sma50 - 1, nil
+}
+
+// macdDiff returns the latest MACD histogram: (EMA12 - EMA26) - EMA9 of the
+// MACD line, matching the ta library used in training. The fast/slow EMAs use
+// pandas ewm(span, adjust=False) seeded with the first close. ta's signal EMA
+// runs over a MACD line that is masked (NaN) until the slow EMA's min_periods
+// are met, and pandas ewm skips those NaNs, so the signal recursion is seeded
+// with the first valid MACD value (index slow-1) rather than the first close.
+func macdDiff(closes []float64) (float64, error) {
+	const slow = 26
+	if len(closes) < slow {
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", slow))
+	}
+	fast := emaSeriesAdjustFalse(closes, 12)
+	slowEMA := emaSeriesAdjustFalse(closes, slow)
+	line := make([]float64, len(closes))
+	for i := range closes {
+		line[i] = fast[i] - slowEMA[i]
+	}
+	signal := emaSeriesAdjustFalse(line[slow-1:], 9)
+	last := len(closes) - 1
+	return line[last] - signal[len(signal)-1], nil
+}
+
+// emaSeriesAdjustFalse returns the full EMA series with alpha = 2/(span+1),
+// adjust=False, seeded with values[0]. Callers must pass a non-empty slice.
+func emaSeriesAdjustFalse(values []float64, span int) []float64 {
+	out := make([]float64, len(values))
+	alpha := 2.0 / float64(span+1)
+	out[0] = values[0]
+	for i := 1; i < len(values); i++ {
+		out[i] = alpha*values[i] + (1-alpha)*out[i-1]
+	}
+	return out
 }
 
 // sma returns the mean of the last period values.
@@ -368,11 +446,69 @@ func volatility(closes []float64, period int) (float64, error) {
 	return math.Sqrt(variance), nil
 }
 
+// retStd returns the sample standard deviation (ddof=1, as in pandas
+// rolling(10).std()) of the last period daily returns.
+func retStd(closes []float64, period int) (float64, error) {
+	if len(closes) < period+1 {
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period+1))
+	}
+	returns, err := simpleReturns(closes[len(closes)-period-1:])
+	if err != nil {
+		return 0, err
+	}
+	mean := average(returns)
+	variance := 0.0
+	for _, value := range returns {
+		delta := value - mean
+		variance += delta * delta
+	}
+	variance /= float64(len(returns) - 1)
+	return math.Sqrt(variance), nil
+}
+
+// simpleReturns returns the daily percentage returns of a close series.
+func simpleReturns(closes []float64) ([]float64, error) {
+	out := make([]float64, 0, len(closes)-1)
+	for i := 1; i < len(closes); i++ {
+		if closes[i-1] == 0 {
+			return nil, errs.Unavailable("market bars are missing close prices")
+		}
+		out = append(out, closes[i]/closes[i-1]-1)
+	}
+	return out, nil
+}
+
 // volumeRatio compares the latest volume to the mean of the last period
 // volumes.
 func volumeRatio(bars []store.MarketBar, period int) (float64, error) {
+	volumes, err := volumeSeries(bars, period)
+	if err != nil {
+		return 0, err
+	}
+	mean := average(volumes)
+	if mean == 0 {
+		return 0, nil
+	}
+	return volumes[len(volumes)-1] / mean, nil
+}
+
+// volumeSMARatio returns latest volume / mean(last period volumes) - 1.
+func volumeSMARatio(bars []store.MarketBar, period int) (float64, error) {
+	volumes, err := volumeSeries(bars, period)
+	if err != nil {
+		return 0, err
+	}
+	mean := average(volumes)
+	if mean == 0 {
+		return 0, errs.Unavailable("market bars are missing volume data")
+	}
+	return volumes[len(volumes)-1]/mean - 1, nil
+}
+
+// volumeSeries returns the last period volumes, treating a nil volume as 0.
+func volumeSeries(bars []store.MarketBar, period int) ([]float64, error) {
 	if len(bars) < period {
-		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period))
+		return nil, errs.Unavailable(fmt.Sprintf("at least %d bars are required", period))
 	}
 	volumes := make([]float64, 0, period)
 	for _, bar := range bars[len(bars)-period:] {
@@ -382,11 +518,7 @@ func volumeRatio(bars []store.MarketBar, period int) (float64, error) {
 		}
 		volumes = append(volumes, float64(*bar.Volume))
 	}
-	mean := average(volumes)
-	if mean == 0 {
-		return 0, nil
-	}
-	return volumes[len(volumes)-1] / mean, nil
+	return volumes, nil
 }
 
 // high52WeekDistance returns (Close / highest High over 52 weeks) - 1.
@@ -436,6 +568,51 @@ func relativeStrength(bars []store.MarketBar, benchmark []store.MarketBar, perio
 	}
 	benchmarkReturn := benchmarkEnd/benchmarkStart - 1
 	return tickerReturn - benchmarkReturn, nil
+}
+
+// vsKLCIReturn5d returns mean(last 5 daily returns of ticker) - mean(last 5
+// daily returns of ^KLSE). Both series are restricted to their common trade
+// dates first (as in the training notebooks' inner join on dates), then the
+// returns are computed on the aligned closes.
+func vsKLCIReturn5d(bars []store.MarketBar, benchmark []store.MarketBar) (float64, error) {
+	benchmarkByDate := make(map[time.Time]float64, len(benchmark))
+	for _, bar := range benchmark {
+		benchmarkByDate[dateOnly(bar.TradeDate)] = bar.Close
+	}
+
+	var tickerCloses, benchmarkCloses []float64
+	for _, bar := range bars {
+		if benchmarkClose, ok := benchmarkByDate[dateOnly(bar.TradeDate)]; ok {
+			tickerCloses = append(tickerCloses, bar.Close)
+			benchmarkCloses = append(benchmarkCloses, benchmarkClose)
+		}
+	}
+	if len(tickerCloses) < 6 {
+		return 0, errs.Unavailable(fmt.Sprintf("at least %d bars are required on common trade dates", 6))
+	}
+
+	tickerReturns, err := simpleReturns(tickerCloses)
+	if err != nil {
+		return 0, err
+	}
+	benchmarkReturns, err := simpleReturns(benchmarkCloses)
+	if err != nil {
+		return 0, err
+	}
+	return average(tickerReturns[len(tickerReturns)-5:]) - average(benchmarkReturns[len(benchmarkReturns)-5:]), nil
+}
+
+// vsKLCIRSIdiff returns RSI14(ticker) - RSI14(^KLSE) at as_of.
+func vsKLCIRSIdiff(bars []store.MarketBar, benchmark []store.MarketBar) (float64, error) {
+	tickerRSI, err := rsi(closeSeries(bars), 14)
+	if err != nil {
+		return 0, err
+	}
+	benchmarkRSI, err := rsi(closeSeries(benchmark), 14)
+	if err != nil {
+		return 0, err
+	}
+	return tickerRSI - benchmarkRSI, nil
 }
 
 // benchmarkCloseOnOrBefore returns the latest benchmark close on or before

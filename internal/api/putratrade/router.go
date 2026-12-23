@@ -52,6 +52,7 @@ type instrumentManager interface {
 	ListInstruments(ctx context.Context, in store.ListInstrumentsFilter) ([]store.Instrument, error)
 	InstrumentByTicker(ctx context.Context, ticker string) (store.Instrument, error)
 	BarsInRange(ctx context.Context, ticker string, from time.Time, to time.Time) ([]store.MarketBar, error)
+	IngestBars(ctx context.Context, ticker string, from time.Time, to time.Time) (int, error)
 }
 
 // glossaryManager is the unexported consumer-side interface for the glossary
@@ -109,6 +110,7 @@ func RegisterXRoutes(r chi.Router, deps Deps) {
 
 		r.Post("/models/sync", modelHandler.Sync)
 		r.Post("/models/{id}/activate", modelHandler.Activate)
+		r.Post("/instruments/{ticker}/bars/ingest", instrumentHandler.IngestBars)
 	})
 
 	r.Mount("/api/v1", api)

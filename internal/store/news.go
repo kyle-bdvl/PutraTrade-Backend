@@ -80,7 +80,7 @@ func (s *Store) UpsertNewsArticle(ctx context.Context, in UpsertNewsArticleInput
 		Language:    in.Language,
 	})
 	if err != nil {
-		return NewsArticle{}, s.MapError(err)
+		return NewsArticle{}, mapError(err)
 	}
 	return newsArticleRecord(row), nil
 }
@@ -90,7 +90,7 @@ func (s *Store) UpsertNewsArticle(ctx context.Context, in UpsertNewsArticleInput
 func (s *Store) NewsArticle(ctx context.Context, id uuid.UUID) (NewsArticle, error) {
 	row, err := s.queries.GetNewsArticle(ctx, id)
 	if err != nil {
-		return NewsArticle{}, s.MapError(err)
+		return NewsArticle{}, mapError(err)
 	}
 	out := []NewsArticle{newsArticleRecord(row)}
 	if err := s.attachNewsInstrumentIDs(ctx, out); err != nil {
@@ -129,7 +129,7 @@ func (s *Store) NewsArticles(ctx context.Context, f ListNewsFilter) ([]NewsArtic
 	}
 	rows, err := s.queries.ListNews(ctx, params)
 	if err != nil {
-		return nil, nil, s.MapError(err)
+		return nil, nil, mapError(err)
 	}
 	var next *string
 	if len(rows) > int(limit) {
@@ -160,7 +160,7 @@ func (s *Store) LinkNewsInstrument(ctx context.Context, articleID uuid.UUID, ins
 		MatchMethod:  matchMethod,
 	})
 	if err != nil {
-		return s.MapError(err)
+		return mapError(err)
 	}
 	return nil
 }
@@ -176,7 +176,7 @@ func (s *Store) attachNewsInstrumentIDs(ctx context.Context, articles []NewsArti
 	}
 	links, err := s.queries.ListNewsInstrumentIDs(ctx, ids)
 	if err != nil {
-		return s.MapError(err)
+		return mapError(err)
 	}
 	byArticle := make(map[uuid.UUID][]uuid.UUID, len(articles))
 	for _, l := range links {
